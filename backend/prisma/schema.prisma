@@ -1,0 +1,794 @@
+// ==============================================================================
+// SALES AGENT — Database Schema (PostgreSQL)
+// Based on Approved SALES AGENT v2.0 Specifications (Documents 01, 02, 03, 04)
+// ==============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==============================================================================
+// ENUMS
+// ==============================================================================
+
+enum AdminRole {
+  ADMIN
+  APPROVER
+  PREPARER
+  VIEWER
+}
+
+enum AdminStatus {
+  ACTIVE
+  SUSPENDED
+  INACTIVE
+}
+
+enum AgentStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+enum TeamStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum ProductStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum MatrixTierStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum InvoiceStatus {
+  ISSUED
+  PAID
+  CANCELLED
+}
+
+enum SaleStatus {
+  CAPTURED
+  VALIDATED
+  PENDING_ATTRIBUTION
+  QUALIFYING
+  CANCELLED
+  REFUNDED
+  ADJUSTED
+  REJECTED
+}
+
+enum SaleChannel {
+  REFERRAL
+  MANUAL
+  OFFLINE
+  INTEGRATION
+}
+
+enum AttributionMethod {
+  REFERRAL_CODE
+  MANUAL_ASSIGNMENT
+  ADMIN_OVERRIDE
+}
+
+enum TargetStatus {
+  ACTIVE
+  REVISED
+  CANCELLED
+}
+
+enum PoolFormulaType {
+  PERCENTAGE_OF_ELIGIBLE_SALES
+  PERCENTAGE_OF_FIXED_BUDGET
+  CUSTOM_APPROVED_BASE
+}
+
+enum ValueBasis {
+  NET
+  GROSS
+}
+
+enum RuleStatus {
+  DRAFT
+  PUBLISHED
+  SUPERSEDED
+  RETIRED
+}
+
+enum AllocationMethod {
+  SALES_CONTRIBUTION
+  EQUAL
+  WEIGHTED
+  MANUAL
+}
+
+enum CalculationStatus {
+  DRAFT
+  READY
+  APPROVED
+  REJECTED
+  LOCKED
+}
+
+enum AllocationStatus {
+  PROPOSED
+  APPROVED
+  PART_PAID
+  PAID
+  ADJUSTED
+}
+
+enum ApprovalDecision {
+  APPROVED
+  REJECTED
+}
+
+enum PayoutStatus {
+  RECORDED
+  REVERSED
+}
+
+enum AdjustmentType {
+  REVERSAL
+  CLAWBACK
+  CARRY_FORWARD
+  ALLOCATION_CORRECTION
+}
+
+enum PeriodState {
+  OPEN
+  IN_REVIEW
+  APPROVED
+  CLOSED
+}
+
+enum NotificationSeverity {
+  INFO
+  WARNING
+  ERROR
+  CRITICAL
+}
+
+enum IntegrationEventStatus {
+  RECEIVED
+  PROCESSED
+  FAILED
+  DEAD_LETTER
+}
+
+// ==============================================================================
+// 1. IDENTITY & ACCESS MANAGEMENT
+// ==============================================================================
+
+model Administrator {
+  id                    String      @id @default(uuid()) @db.Uuid
+  email                 String      @unique
+  passwordHash          String      @map("password_hash")
+  firstName             String      @map("first_name")
+  lastName              String      @map("last_name")
+  role                  AdminRole   @default(ADMIN)
+  status                AdminStatus @default(ACTIVE)
+  totpSecretEncrypted   String?     @map("totp_secret_encrypted")
+  totpEnabled           Boolean     @default(false) @map("totp_enabled")
+  failedLoginAttempts   Int         @default(0) @map("failed_login_attempts")
+  lockoutUntil          DateTime?   @map("lockout_until") @db.Timestamptz(6)
+  lastLoginAt           DateTime?   @map("last_login_at") @db.Timestamptz(6)
+  createdAt             DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  sessions              AuthSession[]
+  resetTokens           PasswordResetToken[]
+  assignedAttributions  SalesAttribution[]
+  createdRules          IncentiveRuleVersion[]
+  approvedCalculations  IncentiveCalculation[]
+  approvalDecisions     IncentiveApproval[]
+  recordedPayouts       Payout[]
+  recordedAdjustments   PayoutAdjustment[]
+  periodStateChanges    PeriodStateRecord[]
+  updatedSettings       ApplicationSetting[]
+
+  @@map("administrators")
+}
+
+model AuthSession {
+  id                String        @id @default(uuid()) @db.Uuid
+  adminId           String        @map("admin_id") @db.Uuid
+  sessionTokenHash  String        @unique @map("session_token_hash")
+  userAgentSummary  String?       @map("user_agent_summary")
+  ipAddress         String?       @map("ip_address")
+  expiresAt         DateTime      @map("expires_at") @db.Timestamptz(6)
+  isRevoked         Boolean       @default(false) @map("is_revoked")
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  // Relations
+  administrator     Administrator @relation(fields: [adminId], references: [id], onDelete: Cascade)
+
+  @@index([adminId])
+  @@index([expiresAt])
+  @@map("auth_sessions")
+}
+
+model PasswordResetToken {
+  id            String        @id @default(uuid()) @db.Uuid
+  adminId       String        @map("admin_id") @db.Uuid
+  tokenHash     String        @unique @map("token_hash")
+  expiresAt     DateTime      @map("expires_at") @db.Timestamptz(6)
+  usedAt        DateTime?     @map("used_at") @db.Timestamptz(6)
+  createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  // Relations
+  administrator Administrator @relation(fields: [adminId], references: [id], onDelete: Cascade)
+
+  @@index([adminId])
+  @@map("password_reset_tokens")
+}
+
+// ==============================================================================
+// 2. AGENTS & TEAMS
+// ==============================================================================
+
+model SalesAgent {
+  id            String                 @id @default(uuid()) @db.Uuid
+  agentCode     String                 @unique @map("agent_code")
+  firstName     String                 @map("first_name")
+  lastName      String                 @map("last_name")
+  email         String                 @unique
+  phone         String?
+  referralCode  String                 @unique @map("referral_code")
+  status        AgentStatus            @default(ACTIVE)
+  createdAt     DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  memberships    SalesTeamMembership[]
+  ledTeams       SalesTeam[]            @relation("TeamLead")
+  targets        SalesTarget[]
+  invoices       SalesInvoice[]
+  attributions   SalesAttribution[]
+  referralEvents ReferralEvent[]
+  allocations    IncentiveAllocation[]
+
+  @@index([status])
+  @@map("sales_agents")
+}
+
+model SalesTeam {
+  id            String                 @id @default(uuid()) @db.Uuid
+  name          String                 @unique
+  description   String?
+  teamLeadId    String?                @map("team_lead_id") @db.Uuid
+  status        TeamStatus             @default(ACTIVE)
+  createdAt     DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  teamLead      SalesAgent?            @relation("TeamLead", fields: [teamLeadId], references: [id], onDelete: SetNull)
+  memberships   SalesTeamMembership[]
+  targets       SalesTarget[]
+  calculations  IncentiveCalculation[]
+
+  @@index([status])
+  @@index([teamLeadId])
+  @@map("sales_teams")
+}
+
+model SalesTeamMembership {
+  id          String     @id @default(uuid()) @db.Uuid
+  teamId      String     @map("team_id") @db.Uuid
+  agentId     String     @map("agent_id") @db.Uuid
+  startDate   DateTime   @map("start_date") @db.Date
+  endDate     DateTime?  @map("end_date") @db.Date
+  createdAt   DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  team        SalesTeam  @relation(fields: [teamId], references: [id], onDelete: Restrict)
+  agent       SalesAgent @relation(fields: [agentId], references: [id], onDelete: Restrict)
+
+  @@index([agentId, startDate, endDate])
+  @@index([teamId])
+  @@map("sales_team_memberships")
+}
+
+// ==============================================================================
+// 2B. PRODUCT MASTER
+// ==============================================================================
+
+model Product {
+  id          String        @id @default(uuid()) @db.Uuid
+  productCode String        @unique @map("product_code")
+  name        String
+  description String?
+  unitPrice   Decimal       @map("unit_price") @db.Decimal(14, 2)
+  currency    String        @default("INR") @db.Char(3)
+  status      ProductStatus @default(ACTIVE)
+  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  invoiceItems SalesInvoiceItem[]
+
+  @@index([status])
+  @@index([productCode])
+  @@map("products")
+}
+
+// ==============================================================================
+// 2C. SALES COMMISSION MATRIX
+// ==============================================================================
+
+model CommissionMatrixTier {
+  id                String           @id @default(uuid()) @db.Uuid
+  tierName          String?          @map("tier_name")
+  minSales          Decimal          @map("min_sales") @db.Decimal(14, 2)
+  maxSales          Decimal          @map("max_sales") @db.Decimal(14, 2)
+  commissionRatePct Decimal          @map("commission_rate_pct") @db.Decimal(5, 2)
+  status            MatrixTierStatus @default(ACTIVE)
+  createdAt         DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([status])
+  @@index([minSales, maxSales])
+  @@map("commission_matrix_tiers")
+}
+
+// ==============================================================================
+// 2D. SALES INVOICES & LINE ITEMS
+// ==============================================================================
+
+model SalesInvoice {
+  id                String             @id @default(uuid()) @db.Uuid
+  invoiceNumber     String             @unique @map("invoice_number")
+  invoiceDate       DateTime           @map("invoice_date") @db.Date
+  customerName      String             @map("customer_name")
+  customerEmail     String?            @map("customer_email")
+  customerPhone     String?            @map("customer_phone")
+  agentId           String             @map("agent_id") @db.Uuid
+  subtotalBeforeTax Decimal            @map("subtotal_before_tax") @db.Decimal(14, 2)
+  taxTotal          Decimal            @map("tax_total") @db.Decimal(14, 2)
+  grandTotal        Decimal            @map("grand_total") @db.Decimal(14, 2)
+  currency          String             @default("INR") @db.Char(3)
+  status            InvoiceStatus      @default(ISSUED)
+  notes             String?
+  createdAt         DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  agent             SalesAgent         @relation(fields: [agentId], references: [id], onDelete: Restrict)
+  items             SalesInvoiceItem[]
+
+  @@index([agentId])
+  @@index([invoiceDate])
+  @@index([status])
+  @@index([customerName])
+  @@map("sales_invoices")
+}
+
+model SalesInvoiceItem {
+  id           String        @id @default(uuid()) @db.Uuid
+  invoiceId    String        @map("invoice_id") @db.Uuid
+  productId    String?       @map("product_id") @db.Uuid
+  productName  String        @map("product_name")
+  quantity     Decimal       @db.Decimal(10, 2)
+  unit         String        @default("unit")
+  unitPrice    Decimal       @map("unit_price") @db.Decimal(14, 2)
+  lineSubtotal Decimal       @map("line_subtotal") @db.Decimal(14, 2)
+  taxRatePct   Decimal       @default(0.00) @map("tax_rate_pct") @db.Decimal(5, 2)
+  taxAmount    Decimal       @default(0.00) @map("tax_amount") @db.Decimal(14, 2)
+  lineTotal    Decimal       @map("line_total") @db.Decimal(14, 2)
+  createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  invoice      SalesInvoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  product      Product?      @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@index([invoiceId])
+  @@index([productId])
+  @@map("sales_invoice_items")
+}
+
+
+// ==============================================================================
+// 3. SALES RECORDS & ATTRIBUTION
+// ==============================================================================
+
+model SalesRecord {
+  id                   String             @id @default(uuid()) @db.Uuid
+  sourceSystem         String             @map("source_system")
+  sourceTransactionId  String             @map("source_transaction_id")
+  businessOwnerRef     String?            @map("business_owner_ref")
+  saleDate             DateTime           @map("sale_date") @db.Timestamptz(6)
+  grossAmount          Decimal            @map("gross_amount") @db.Decimal(14, 2)
+  eligibleAmount       Decimal            @map("eligible_amount") @db.Decimal(14, 2)
+  currency             String             @default("INR") @db.Char(3)
+  status               SaleStatus         @default(CAPTURED)
+  channel              SaleChannel        @default(REFERRAL)
+  notes                String?
+  version              Int                @default(1)
+  createdAt            DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  attributions         SalesAttribution[]
+
+  @@unique([sourceSystem, sourceTransactionId])
+  @@index([saleDate])
+  @@index([status])
+  @@index([businessOwnerRef])
+  @@map("sales_records")
+}
+
+model SalesAttribution {
+  id            String             @id @default(uuid()) @db.Uuid
+  saleId        String             @map("sale_id") @db.Uuid
+  agentId       String             @map("agent_id") @db.Uuid
+  method        AttributionMethod  @default(REFERRAL_CODE)
+  referralCode  String?            @map("referral_code")
+  assignedBy    String?            @map("assigned_by") @db.Uuid
+  reason        String?
+  isCurrent     Boolean            @default(true) @map("is_current")
+  assignedAt    DateTime           @default(now()) @map("assigned_at") @db.Timestamptz(6)
+
+  // Relations
+  sale          SalesRecord        @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  agent         SalesAgent         @relation(fields: [agentId], references: [id], onDelete: Restrict)
+  assigner      Administrator?     @relation(fields: [assignedBy], references: [id], onDelete: Restrict)
+
+  @@index([saleId, isCurrent])
+  @@index([agentId])
+  @@map("sales_attributions")
+}
+
+model ReferralEvent {
+  id                String      @id @default(uuid()) @db.Uuid
+  referralCode      String      @map("referral_code")
+  agentId           String?     @map("agent_id") @db.Uuid
+  businessOwnerRef  String?     @map("business_owner_ref")
+  occurredAt        DateTime    @default(now()) @map("occurred_at") @db.Timestamptz(6)
+  sourceUrl         String?     @map("source_url")
+  metadata          Json?
+
+  // Relations
+  agent             SalesAgent? @relation(fields: [agentId], references: [id], onDelete: Restrict)
+
+  @@index([referralCode])
+  @@index([agentId])
+  @@index([occurredAt])
+  @@map("referral_events")
+}
+
+// ==============================================================================
+// 4. MONTHLY TARGETS
+// ==============================================================================
+
+model SalesTarget {
+  id            String                 @id @default(uuid()) @db.Uuid
+  teamId        String?                @map("team_id") @db.Uuid
+  agentId       String?                @map("agent_id") @db.Uuid
+  period        String                 @db.Char(7) // Format: "YYYY-MM" (Asia/Kolkata IST)
+  targetAmount  Decimal                @map("target_amount") @db.Decimal(14, 2)
+  currency      String                 @default("INR") @db.Char(3)
+  status        TargetStatus           @default(ACTIVE)
+  version       Int                    @default(1)
+  createdAt     DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  team          SalesTeam?             @relation(fields: [teamId], references: [id], onDelete: Restrict)
+  agent         SalesAgent?            @relation(fields: [agentId], references: [id], onDelete: Restrict)
+  calculations  IncentiveCalculation[]
+
+  @@unique([teamId, period])
+  @@unique([agentId, period])
+  @@index([period])
+  @@index([teamId])
+  @@index([agentId])
+  @@map("sales_targets")
+}
+
+// ==============================================================================
+// 5. INCENTIVE RULES
+// ==============================================================================
+
+model IncentiveRuleVersion {
+  id                  String                 @id @default(uuid()) @db.Uuid
+  ruleName            String                 @map("rule_name")
+  version             Int
+  formulaType         PoolFormulaType        @default(PERCENTAGE_OF_ELIGIBLE_SALES) @map("formula_type")
+  valueBasis          ValueBasis             @default(NET) @map("value_basis")
+  belowTargetRate     Decimal                @map("below_target_rate") @db.Decimal(7, 4)
+  targetMetRate       Decimal                @map("target_met_rate") @db.Decimal(7, 4)
+  fixedBudgetAmount   Decimal?               @map("fixed_budget_amount") @db.Decimal(14, 2)
+  capAmount           Decimal?               @map("cap_amount") @db.Decimal(14, 2)
+  floorAmount         Decimal?               @map("floor_amount") @db.Decimal(14, 2)
+  tierThresholdPct    Decimal                @default(100.0000) @map("tier_threshold_pct") @db.Decimal(7, 4)
+  effectiveFrom       DateTime               @map("effective_from") @db.Date
+  effectiveTo         DateTime?              @map("effective_to") @db.Date
+  status              RuleStatus             @default(DRAFT)
+  createdBy           String?                @map("created_by") @db.Uuid
+  publishedAt         DateTime?              @map("published_at") @db.Timestamptz(6)
+  createdAt           DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  creator             Administrator?         @relation(fields: [createdBy], references: [id], onDelete: Restrict)
+  calculations        IncentiveCalculation[]
+
+  @@unique([ruleName, version])
+  @@index([status])
+  @@index([effectiveFrom, effectiveTo])
+  @@map("incentive_rule_versions")
+}
+
+// ==============================================================================
+// 6. INCENTIVE POOL, CALCULATIONS & ALLOCATIONS
+// ==============================================================================
+
+model IncentiveCalculation {
+  id                 String                @id @default(uuid()) @db.Uuid
+  teamId             String                @map("team_id") @db.Uuid
+  period             String                @db.Char(7) // Format: "YYYY-MM"
+  draftNumber        Int                   @default(1) @map("draft_number")
+  targetId           String?               @map("target_id") @db.Uuid
+  targetAmount       Decimal?              @map("target_amount") @db.Decimal(14, 2)
+  eligibleSales      Decimal               @map("eligible_sales") @db.Decimal(14, 2)
+  eligibleSaleCount  Int                   @default(0) @map("eligible_sale_count")
+  sourceHash         String                @map("source_hash")
+  achievementPct     Decimal               @map("achievement_pct") @db.Decimal(10, 4)
+  ruleVersionId      String                @map("rule_version_id") @db.Uuid
+  ruleTier           String                @map("rule_tier")
+  poolBasisType      String                @map("pool_basis_type")
+  poolBasisAmount    Decimal               @map("pool_basis_amount") @db.Decimal(14, 2)
+  rate               Decimal               @db.Decimal(7, 4)
+  poolUnrounded      Decimal               @map("pool_unrounded") @db.Decimal(18, 6)
+  poolAmount         Decimal               @map("pool_amount") @db.Decimal(14, 2)
+  allocationMethod   AllocationMethod      @default(SALES_CONTRIBUTION) @map("allocation_method")
+  status             CalculationStatus     @default(DRAFT)
+  calculatedAt       DateTime              @default(now()) @map("calculated_at") @db.Timestamptz(6)
+  approvedAt         DateTime?             @map("approved_at") @db.Timestamptz(6)
+  approvedBy         String?               @map("approved_by") @db.Uuid
+  rejectionReason    String?               @map("rejection_reason")
+  version            Int                   @default(1)
+  createdAt          DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  team               SalesTeam             @relation(fields: [teamId], references: [id], onDelete: Restrict)
+  target             SalesTarget?          @relation(fields: [targetId], references: [id], onDelete: Restrict)
+  ruleVersion        IncentiveRuleVersion  @relation(fields: [ruleVersionId], references: [id], onDelete: Restrict)
+  approver           Administrator?        @relation(fields: [approvedBy], references: [id], onDelete: Restrict)
+  allocations        IncentiveAllocation[]
+  approvals          IncentiveApproval[]
+
+  @@index([teamId, period])
+  @@index([status])
+  @@index([period])
+  @@map("incentive_calculations")
+}
+
+model IncentiveAllocation {
+  id                    String                @id @default(uuid()) @db.Uuid
+  calculationId         String                @map("calculation_id") @db.Uuid
+  agentId               String                @map("agent_id") @db.Uuid
+  attributedSalesAmount Decimal               @default(0.00) @map("attributed_sales_amount") @db.Decimal(14, 2)
+  weight                Decimal?              @db.Decimal(8, 4)
+  rawShareAmount        Decimal               @map("raw_share_amount") @db.Decimal(18, 6)
+  truncatedAmount       Decimal               @map("truncated_amount") @db.Decimal(14, 2)
+  roundingAdjustment    Decimal               @default(0.00) @map("rounding_adjustment") @db.Decimal(4, 2)
+  amount                Decimal               @db.Decimal(14, 2)
+  status                AllocationStatus      @default(PROPOSED)
+  createdAt             DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  calculation           IncentiveCalculation @relation(fields: [calculationId], references: [id], onDelete: Restrict)
+  agent                 SalesAgent            @relation(fields: [agentId], references: [id], onDelete: Restrict)
+  payouts               Payout[]
+  adjustments           PayoutAdjustment[]
+
+  @@unique([calculationId, agentId])
+  @@index([agentId])
+  @@index([status])
+  @@map("incentive_allocations")
+}
+
+model IncentiveApproval {
+  id             String               @id @default(uuid()) @db.Uuid
+  calculationId  String               @map("calculation_id") @db.Uuid
+  decision       ApprovalDecision
+  actorId        String               @map("actor_id") @db.Uuid
+  reason         String?
+  decidedAt      DateTime             @default(now()) @map("decided_at") @db.Timestamptz(6)
+
+  // Relations
+  calculation    IncentiveCalculation @relation(fields: [calculationId], references: [id], onDelete: Restrict)
+  actor          Administrator        @relation(fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([calculationId])
+  @@index([actorId])
+  @@map("incentive_approvals")
+}
+
+// ==============================================================================
+// 7. PAYOUTS & FINANCIAL ADJUSTMENTS
+// ==============================================================================
+
+model Payout {
+  id                String             @id @default(uuid()) @db.Uuid
+  allocationId      String             @map("allocation_id") @db.Uuid
+  amount            Decimal            @db.Decimal(14, 2)
+  paidOn            DateTime           @map("paid_on") @db.Date
+  paymentReference  String?            @map("payment_reference")
+  status            PayoutStatus       @default(RECORDED)
+  recordedBy        String             @map("recorded_by") @db.Uuid
+  notes             String?
+  createdAt         DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  allocation        IncentiveAllocation @relation(fields: [allocationId], references: [id], onDelete: Restrict)
+  recorder          Administrator       @relation(fields: [recordedBy], references: [id], onDelete: Restrict)
+  adjustments       PayoutAdjustment[]
+
+  @@index([allocationId])
+  @@index([status])
+  @@index([paidOn])
+  @@map("payouts")
+}
+
+model PayoutAdjustment {
+  id              String               @id @default(uuid()) @db.Uuid
+  payoutId        String?              @map("payout_id") @db.Uuid
+  allocationId    String?              @map("allocation_id") @db.Uuid
+  adjustmentType  AdjustmentType       @map("adjustment_type")
+  amount          Decimal              @db.Decimal(14, 2)
+  reason          String
+  recordedBy      String               @map("recorded_by") @db.Uuid
+  effectivePeriod String               @map("effective_period") @db.Char(7) // "YYYY-MM"
+  createdAt       DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  // Relations
+  payout          Payout?              @relation(fields: [payoutId], references: [id], onDelete: Restrict)
+  allocation      IncentiveAllocation? @relation(fields: [allocationId], references: [id], onDelete: Restrict)
+  recorder        Administrator        @relation(fields: [recordedBy], references: [id], onDelete: Restrict)
+
+  @@index([payoutId])
+  @@index([allocationId])
+  @@index([effectivePeriod])
+  @@map("payout_adjustments")
+}
+
+// ==============================================================================
+// 8. PERIOD STATES & CLOSURE
+// ==============================================================================
+
+model PeriodStateRecord {
+  id         String         @id @default(uuid()) @db.Uuid
+  period     String         @unique @db.Char(7) // "YYYY-MM"
+  state      PeriodState    @default(OPEN)
+  changedBy  String?        @map("changed_by") @db.Uuid
+  reason     String?
+  openedAt   DateTime       @default(now()) @map("opened_at") @db.Timestamptz(6)
+  closedAt   DateTime?      @map("closed_at") @db.Timestamptz(6)
+  createdAt  DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  changer    Administrator? @relation(fields: [changedBy], references: [id], onDelete: Restrict)
+
+  @@map("period_states")
+}
+
+// ==============================================================================
+// 9. AUDIT, NOTIFICATIONS & SYSTEM CONFIGURATION
+// ==============================================================================
+
+model AuditLog {
+  id          String   @id @default(uuid()) @db.Uuid
+  actorId     String?  @map("actor_id") @db.Uuid
+  actorEmail  String?  @map("actor_email")
+  action      String
+  entityType  String   @map("entity_type")
+  entityId    String   @map("entity_id")
+  requestId   String?  @map("request_id")
+  ipAddress   String?  @map("ip_address")
+  beforeState Json?    @map("before_state")
+  afterState  Json?    @map("after_state")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([entityType, entityId, createdAt])
+  @@index([actorId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+model Notification {
+  id          String               @id @default(uuid()) @db.Uuid
+  type        String
+  title       String
+  message     String
+  severity    NotificationSeverity @default(INFO)
+  isRead      Boolean              @default(false) @map("is_read")
+  isDismissed Boolean              @default(false) @map("is_dismissed")
+  entityType  String?              @map("entity_type")
+  entityId    String?              @map("entity_id")
+  createdAt   DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([isRead, createdAt])
+  @@index([severity])
+  @@map("notifications")
+}
+
+model ApplicationSetting {
+  id          String         @id @default(uuid()) @db.Uuid
+  key         String         @unique
+  value       String
+  description String?
+  updatedBy   String?        @map("updated_by") @db.Uuid
+  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  updater     Administrator? @relation(fields: [updatedBy], references: [id], onDelete: Restrict)
+
+  @@map("application_settings")
+}
+
+model SystemInfo {
+  id        String   @id @default(uuid()) @db.Uuid
+  key       String   @unique
+  value     String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("system_info")
+}
+
+// ==============================================================================
+// 10. INTEGRATION & IDEMPOTENCY
+// ==============================================================================
+
+model IntegrationEvent {
+  id            String                 @id @default(uuid()) @db.Uuid
+  eventId       String                 @unique @map("event_id")
+  source        String                 // e.g. "STORE_STUDIO"
+  eventType     String                 @map("event_type") // e.g. "subscription.activated"
+  payloadHash   String                 @map("payload_hash")
+  payload       Json
+  status        IntegrationEventStatus @default(RECEIVED)
+  retryCount    Int                    @default(0) @map("retry_count")
+  errorMessage  String?                @map("error_message")
+  receivedAt    DateTime               @default(now()) @map("received_at") @db.Timestamptz(6)
+  processedAt   DateTime?              @map("processed_at") @db.Timestamptz(6)
+
+  @@index([eventId])
+  @@index([status])
+  @@index([receivedAt])
+  @@map("integration_events")
+}
+
+model IdempotencyRecord {
+  id             String   @id @default(uuid()) @db.Uuid
+  key            String   // Client-provided Idempotency-Key
+  scope          String   // e.g. "POST /api/v1/sales/manual"
+  requestHash    String   @map("request_hash")
+  responseStatus Int      @map("response_status")
+  responseBody   Json     @map("response_body")
+  expiresAt      DateTime @map("expires_at") @db.Timestamptz(6)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([key, scope])
+  @@index([expiresAt])
+  @@map("idempotency_records")
+}

@@ -1,16 +1,23 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import request from 'supertest';
 import { randomUUID } from 'crypto';
+import { AdminRole } from '@prisma/client';
 import { createApp } from '../../src/app';
 import { InMemoryAuditRepository } from '../../src/modules/audit/audit.repository';
+import { InMemoryAuthRepository } from '../../src/modules/auth/auth.repository';
+import { authenticatedRequest, createTestSession } from '../helpers/auth.helper';
 
 describe('Audit Logging API (/api/v1/audit-logs)', () => {
   let appInstance: ReturnType<typeof createApp>;
   let auditRepo: InMemoryAuditRepository;
+  let authRepo: InMemoryAuthRepository;
+  let req: ReturnType<typeof authenticatedRequest>;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     auditRepo = new InMemoryAuditRepository();
-    appInstance = createApp({ auditRepo });
+    authRepo = new InMemoryAuthRepository();
+    const session = await createTestSession(authRepo, { role: AdminRole.ADMIN });
+    appInstance = createApp({ auditRepo, authRepo });
+    req = authenticatedRequest(appInstance, session.authHeader);
   });
 
   it('records and retrieves persistent audit logs with filters and pagination', async () => {
@@ -43,13 +50,13 @@ describe('Audit Logging API (/api/v1/audit-logs)', () => {
     });
 
     // Query all logs
-    const res = await request(appInstance).get('/api/v1/audit-logs');
+    const res = await req.get('/api/v1/audit-logs');
     expect(res.status).toBe(200);
     expect(res.body.total).toBe(2);
     expect(res.body.items).toHaveLength(2);
 
     // Query with entityType filter
-    const filterRes = await request(appInstance)
+    const filterRes = await req
       .get('/api/v1/audit-logs')
       .query({ entityType: 'IncentiveCalculation' });
     expect(filterRes.status).toBe(200);

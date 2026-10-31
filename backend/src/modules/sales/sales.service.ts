@@ -17,7 +17,7 @@ export interface FormattedAttributionResponse {
     firstName: string;
     lastName: string;
     email: string;
-    referralCode: string;
+    referralCode: string | null;
     status: string;
   } | null;
   method: string;

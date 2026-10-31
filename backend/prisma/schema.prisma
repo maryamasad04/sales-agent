@@ -244,7 +244,7 @@ model SalesAgent {
   lastName      String                 @map("last_name")
   email         String                 @unique
   phone         String?
-  referralCode  String                 @unique @map("referral_code")
+  referralCode  String?                @unique @map("referral_code")
   status        AgentStatus            @default(ACTIVE)
   createdAt     DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt     DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)

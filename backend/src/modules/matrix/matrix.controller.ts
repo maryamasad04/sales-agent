@@ -13,7 +13,8 @@ export class MatrixController {
   public create = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const dto = req.body as CreateMatrixTierDto;
-      const tier = await this.matrixService.createTier(dto);
+      const actor = req.user ? { id: req.user.id, email: req.user.email } : undefined;
+      const tier = await this.matrixService.createTier(dto, actor);
       res.status(201).json(tier);
     } catch (error) {
       next(error);
@@ -42,7 +43,8 @@ export class MatrixController {
   public update = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const dto = req.body as UpdateMatrixTierDto;
-      const tier = await this.matrixService.updateTier(req.params.tierId, dto);
+      const actor = req.user ? { id: req.user.id, email: req.user.email } : undefined;
+      const tier = await this.matrixService.updateTier(req.params.tierId, dto, actor);
       res.status(200).json(tier);
     } catch (error) {
       next(error);
@@ -51,7 +53,8 @@ export class MatrixController {
 
   public deactivate = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const tier = await this.matrixService.deactivateTier(req.params.tierId);
+      const actor = req.user ? { id: req.user.id, email: req.user.email } : undefined;
+      const tier = await this.matrixService.deactivateTier(req.params.tierId, actor);
       res.status(200).json(tier);
     } catch (error) {
       next(error);
@@ -60,7 +63,8 @@ export class MatrixController {
 
   public activate = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const tier = await this.matrixService.activateTier(req.params.tierId);
+      const actor = req.user ? { id: req.user.id, email: req.user.email } : undefined;
+      const tier = await this.matrixService.activateTier(req.params.tierId, actor);
       res.status(200).json(tier);
     } catch (error) {
       next(error);
@@ -69,7 +73,8 @@ export class MatrixController {
 
   public delete = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      await this.matrixService.deleteTier(req.params.tierId);
+      const actor = req.user ? { id: req.user.id, email: req.user.email } : undefined;
+      await this.matrixService.deleteTier(req.params.tierId, actor);
       res.status(204).send();
     } catch (error) {
       next(error);
@@ -80,6 +85,15 @@ export class MatrixController {
     try {
       const query = req.query as unknown as RateLookupQueryDto;
       const result = await this.matrixService.lookupApplicableTier(query.salesAmount);
+      res.status(200).json(result);
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  public getCoverage = async (_req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const result = await this.matrixService.getCoverage();
       res.status(200).json(result);
     } catch (error) {
       next(error);

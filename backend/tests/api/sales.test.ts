@@ -1,20 +1,29 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import request from 'supertest';
 import { randomUUID } from 'crypto';
-import { AgentStatus } from '@prisma/client';
+import { AdminRole, AgentStatus } from '@prisma/client';
 import { createApp } from '../../src/app';
 import { InMemoryAgentRepository } from '../../src/modules/agents/agents.repository';
 import { InMemorySalesRepository } from '../../src/modules/sales/sales.repository';
+import { InMemoryAuthRepository } from '../../src/modules/auth/auth.repository';
+import { authenticatedRequest, createTestSession } from '../helpers/auth.helper';
 
 describe('Sales & Attribution API (/api/v1/sales)', () => {
   let appInstance: ReturnType<typeof createApp>;
   let salesRepo: InMemorySalesRepository;
   let agentRepo: InMemoryAgentRepository;
+  let authRepo: InMemoryAuthRepository;
+  let req: ReturnType<typeof authenticatedRequest>;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     salesRepo = new InMemorySalesRepository();
     agentRepo = new InMemoryAgentRepository();
-    appInstance = createApp({ salesRepo, agentRepo });
+    authRepo = new InMemoryAuthRepository();
+
+    const session = await createTestSession(authRepo, { role: AdminRole.ADMIN });
+
+    appInstance = createApp({ salesRepo, agentRepo, authRepo });
+    req = authenticatedRequest(appInstance, session.authHeader);
   });
 
   it('records sale with valid referral code for active agent -> QUALIFYING with REFERRAL_CODE attribution', async () => {
@@ -38,7 +47,7 @@ describe('Sales & Attribution API (/api/v1/sales)', () => {
       notes: 'Store setup subscription package',
     };
 
-    const res = await request(appInstance).post('/api/v1/sales').send(payload);
+    const res = await req.post('/api/v1/sales').send(payload);
 
     expect(res.status).toBe(201);
     expect(res.body.status).toBe('QUALIFYING');
@@ -65,7 +74,7 @@ describe('Sales & Attribution API (/api/v1/sales)', () => {
       eligibleAmount: '5000.00',
     };
 
-    const res = await request(appInstance).post('/api/v1/sales').send(payload);
+    const res = await req.post('/api/v1/sales').send(payload);
 
     expect(res.status).toBe(201);
     expect(res.body.status).toBe('PENDING_ATTRIBUTION');
@@ -83,7 +92,7 @@ describe('Sales & Attribution API (/api/v1/sales)', () => {
       referralCode: 'REF-DOES-NOT-EXIST',
     };
 
-    const res = await request(appInstance).post('/api/v1/sales').send(payload);
+    const res = await req.post('/api/v1/sales').send(payload);
 
     expect(res.status).toBe(201);
     expect(res.body.status).toBe('PENDING_ATTRIBUTION');
@@ -110,7 +119,7 @@ describe('Sales & Attribution API (/api/v1/sales)', () => {
       referralCode: 'REF-INACTIVE-01',
     };
 
-    const res = await request(appInstance).post('/api/v1/sales').send(payload);
+    const res = await req.post('/api/v1/sales').send(payload);
 
     expect(res.status).toBe(201);
     expect(res.body.status).toBe('PENDING_ATTRIBUTION');
@@ -126,11 +135,11 @@ describe('Sales & Attribution API (/api/v1/sales)', () => {
       eligibleAmount: '15000.00',
     };
 
-    const res1 = await request(appInstance).post('/api/v1/sales').send(payload);
+    const res1 = await req.post('/api/v1/sales').send(payload);
     expect(res1.status).toBe(201);
     const existingSaleId = res1.body.id;
 
-    const res2 = await request(appInstance).post('/api/v1/sales').send(payload);
+    const res2 = await req.post('/api/v1/sales').send(payload);
     expect(res2.status).toBe(409);
     expect(res2.body.error).toMatchObject({
       code: 'DUPLICATE_SOURCE_TRANSACTION',
@@ -147,7 +156,7 @@ describe('Sales & Attribution API (/api/v1/sales)', () => {
       eligibleAmount: '1500.00', // exceeds gross
     };
 
-    const res = await request(appInstance).post('/api/v1/sales').send(payload);
+    const res = await req.post('/api/v1/sales').send(payload);
     expect(res.status).toBe(400);
     expect(res.body.error).toMatchObject({
       code: 'VALIDATION_FAILED',
@@ -165,7 +174,7 @@ describe('Sales & Attribution API (/api/v1/sales)', () => {
     salesRepo.setAgents([agent]);
 
     // Ingest a pending attribution sale
-    const saleRes = await request(appInstance).post('/api/v1/sales').send({
+    const saleRes = await req.post('/api/v1/sales').send({
       sourceSystem: 'STORE_STUDIO',
       sourceTransactionId: 'TX-MANUAL-01',
       saleDate: '2026-10-16T09:00:00.000Z',
@@ -176,13 +185,13 @@ describe('Sales & Attribution API (/api/v1/sales)', () => {
     const saleId = saleRes.body.id;
 
     // Attempt attribution without reason -> 400 REASON_REQUIRED / validation error
-    const noReasonRes = await request(appInstance)
+    const noReasonRes = await req
       .patch(`/api/v1/sales/${saleId}/attribution`)
       .send({ agentId: agent.id, reason: '' });
     expect(noReasonRes.status).toBe(400);
 
     // Provide valid attribution with reason
-    const attributeRes = await request(appInstance)
+    const attributeRes = await req
       .patch(`/api/v1/sales/${saleId}/attribution`)
       .send({
         agentId: agent.id,
@@ -217,7 +226,7 @@ describe('Sales & Attribution API (/api/v1/sales)', () => {
     salesRepo.setAgents([agent1, agent2]);
 
     // Initial sale attributed to agent1
-    const saleRes = await request(appInstance).post('/api/v1/sales').send({
+    const saleRes = await req.post('/api/v1/sales').send({
       sourceSystem: 'STORE_STUDIO',
       sourceTransactionId: 'TX-REATTRIB-01',
       saleDate: '2026-10-16T10:00:00.000Z',
@@ -229,7 +238,7 @@ describe('Sales & Attribution API (/api/v1/sales)', () => {
     expect(saleRes.body.currentAttribution.agentId).toBe(agent1.id);
 
     // Reattribute to agent2
-    const reassignRes = await request(appInstance)
+    const reassignRes = await req
       .patch(`/api/v1/sales/${saleId}/attribution`)
       .send({
         agentId: agent2.id,
@@ -247,14 +256,14 @@ describe('Sales & Attribution API (/api/v1/sales)', () => {
   });
 
   it('lists pending attribution sales via GET /api/v1/sales/pending-attribution', async () => {
-    await request(appInstance).post('/api/v1/sales').send({
+    await req.post('/api/v1/sales').send({
       sourceSystem: 'STORE_STUDIO',
       sourceTransactionId: 'TX-QUEUE-1',
       saleDate: '2026-10-17T11:00:00.000Z',
       grossAmount: '5000.00',
       eligibleAmount: '5000.00',
     });
-    await request(appInstance).post('/api/v1/sales').send({
+    await req.post('/api/v1/sales').send({
       sourceSystem: 'STORE_STUDIO',
       sourceTransactionId: 'TX-QUEUE-2',
       saleDate: '2026-10-17T12:00:00.000Z',
@@ -262,10 +271,11 @@ describe('Sales & Attribution API (/api/v1/sales)', () => {
       eligibleAmount: '7500.00',
     });
 
-    const res = await request(appInstance).get('/api/v1/sales/pending-attribution');
+    const res = await req.get('/api/v1/sales/pending-attribution');
     expect(res.status).toBe(200);
     expect(res.body.total).toBe(2);
     expect(res.body.items).toHaveLength(2);
     expect(res.body.items.every((s: any) => s.status === 'PENDING_ATTRIBUTION')).toBe(true);
   });
 });
+

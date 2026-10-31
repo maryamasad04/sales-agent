@@ -23,12 +23,14 @@ export class AgentsService {
       );
     }
 
-    const existingReferral = await this.agentRepo.findByReferralCode(dto.referralCode);
-    if (existingReferral) {
-      throw ApiError.conflict(
-        `Referral code '${dto.referralCode}' is already in use.`,
-        ApiErrorCode.DUPLICATE_RESOURCE
-      );
+    if (dto.referralCode) {
+      const existingReferral = await this.agentRepo.findByReferralCode(dto.referralCode);
+      if (existingReferral) {
+        throw ApiError.conflict(
+          `Referral code '${dto.referralCode}' is already in use.`,
+          ApiErrorCode.DUPLICATE_RESOURCE
+        );
+      }
     }
 
     return this.agentRepo.create(dto);

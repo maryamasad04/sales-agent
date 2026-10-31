@@ -35,8 +35,16 @@ describe('API Error Handling and Middleware', () => {
   });
 
   it('formats validation errors with error envelope and field-level details', async () => {
-    const res = await request(app)
+    const { InMemoryAuthRepository } = await import('../../src/modules/auth/auth.repository');
+    const { createTestSession } = await import('../helpers/auth.helper');
+    const { createApp } = await import('../../src/app');
+    const authRepo = new InMemoryAuthRepository();
+    const session = await createTestSession(authRepo);
+    const authedApp = createApp({ authRepo });
+
+    const res = await request(authedApp)
       .post('/api/v1/incentive-rules/preview')
+      .set('Authorization', session.authHeader)
       .send({}); // completely empty body
 
     expect(res.status).toBe(400);

@@ -1,12 +1,14 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import request from 'supertest';
 import { randomUUID } from 'crypto';
-import { AgentStatus, ProductStatus } from '@prisma/client';
+import { AdminRole, AgentStatus, ProductStatus } from '@prisma/client';
 import { createApp } from '../../src/app';
 import { InMemoryInvoiceRepository } from '../../src/modules/invoices/invoices.repository';
 import { InMemoryAgentRepository } from '../../src/modules/agents/agents.repository';
 import { InMemoryProductRepository } from '../../src/modules/products/products.repository';
 import { InMemoryAuditRepository } from '../../src/modules/audit/audit.repository';
+import { InMemoryAuthRepository } from '../../src/modules/auth/auth.repository';
+import { authenticatedRequest, createTestSession } from '../helpers/auth.helper';
 
 describe('Sales Invoice API (/api/v1/invoices)', () => {
   let appInstance: ReturnType<typeof createApp>;
@@ -14,6 +16,8 @@ describe('Sales Invoice API (/api/v1/invoices)', () => {
   let agentRepo: InMemoryAgentRepository;
   let productRepo: InMemoryProductRepository;
   let auditRepo: InMemoryAuditRepository;
+  let authRepo: InMemoryAuthRepository;
+  let req: ReturnType<typeof authenticatedRequest>;
 
   let activeAgentId: string;
   let inactiveAgentId: string;
@@ -26,13 +30,18 @@ describe('Sales Invoice API (/api/v1/invoices)', () => {
     agentRepo = new InMemoryAgentRepository();
     productRepo = new InMemoryProductRepository();
     auditRepo = new InMemoryAuditRepository();
+    authRepo = new InMemoryAuthRepository();
+
+    const session = await createTestSession(authRepo, { role: AdminRole.ADMIN });
 
     appInstance = createApp({
       invoiceRepo,
       agentRepo,
       productRepo,
       auditRepo,
+      authRepo,
     });
+    req = authenticatedRequest(appInstance, session.authHeader);
 
     // Seed Active Agent
     const agent = await agentRepo.create({
@@ -111,7 +120,7 @@ describe('Sales Invoice API (/api/v1/invoices)', () => {
         ],
       };
 
-      const res = await request(appInstance)
+      const res = await req
         .post('/api/v1/invoices')
         .send(payload);
 
@@ -181,7 +190,7 @@ describe('Sales Invoice API (/api/v1/invoices)', () => {
         ],
       };
 
-      const res = await request(appInstance)
+      const res = await req
         .post('/api/v1/invoices')
         .send(payload);
 
@@ -208,10 +217,10 @@ describe('Sales Invoice API (/api/v1/invoices)', () => {
         ],
       };
 
-      const res1 = await request(appInstance).post('/api/v1/invoices').send(payload);
+      const res1 = await req.post('/api/v1/invoices').send(payload);
       expect(res1.status).toBe(201);
 
-      const res2 = await request(appInstance).post('/api/v1/invoices').send(payload);
+      const res2 = await req.post('/api/v1/invoices').send(payload);
       expect(res2.status).toBe(409);
       expect(res2.body.error).toMatchObject({
         code: 'DUPLICATE_RESOURCE',
@@ -237,7 +246,7 @@ describe('Sales Invoice API (/api/v1/invoices)', () => {
       // 3.33 * 33.33 = 110.9889 -> rounded to 110.99
       // 110.99 * 0.18 = 19.9782 -> rounded to 19.98
       // lineTotal = 110.99 + 19.98 = 130.97
-      const res = await request(appInstance).post('/api/v1/invoices').send(payload);
+      const res = await req.post('/api/v1/invoices').send(payload);
       expect(res.status).toBe(201);
       expect(res.body.subtotalBeforeTax).toBe('110.99');
       expect(res.body.taxTotal).toBe('19.98');
@@ -256,7 +265,7 @@ describe('Sales Invoice API (/api/v1/invoices)', () => {
         items: [{ productName: 'Item', quantity: '1.00', unitPrice: '100.00' }],
       };
 
-      const res = await request(appInstance).post('/api/v1/invoices').send(payload);
+      const res = await req.post('/api/v1/invoices').send(payload);
       expect(res.status).toBe(404);
       expect(res.body.error).toMatchObject({
         code: 'NOT_FOUND',
@@ -272,7 +281,7 @@ describe('Sales Invoice API (/api/v1/invoices)', () => {
         items: [{ productName: 'Item', quantity: '1.00', unitPrice: '100.00' }],
       };
 
-      const res = await request(appInstance).post('/api/v1/invoices').send(payload);
+      const res = await req.post('/api/v1/invoices').send(payload);
       expect(res.status).toBe(400);
       expect(res.body.error).toMatchObject({
         code: 'VALIDATION_FAILED',
@@ -289,7 +298,7 @@ describe('Sales Invoice API (/api/v1/invoices)', () => {
         items: [{ productId: fakeProductId, productName: 'Item', quantity: '1.00', unitPrice: '100.00' }],
       };
 
-      const res = await request(appInstance).post('/api/v1/invoices').send(payload);
+      const res = await req.post('/api/v1/invoices').send(payload);
       expect(res.status).toBe(404);
       expect(res.body.error).toMatchObject({
         code: 'NOT_FOUND',
@@ -305,7 +314,7 @@ describe('Sales Invoice API (/api/v1/invoices)', () => {
         items: [{ productId: inactiveProductId, productName: 'Item', quantity: '1.00', unitPrice: '100.00' }],
       };
 
-      const res = await request(appInstance).post('/api/v1/invoices').send(payload);
+      const res = await req.post('/api/v1/invoices').send(payload);
       expect(res.status).toBe(400);
       expect(res.body.error).toMatchObject({
         code: 'VALIDATION_FAILED',
@@ -315,7 +324,7 @@ describe('Sales Invoice API (/api/v1/invoices)', () => {
 
     it('rejects invalid quantities, unit prices, and tax rates via validation schema', async () => {
       // Quantity <= 0
-      const resZeroQty = await request(appInstance).post('/api/v1/invoices').send({
+      const resZeroQty = await req.post('/api/v1/invoices').send({
         invoiceDate: '2026-10-29',
         customerName: 'Zero Qty Corp',
         agentId: activeAgentId,
@@ -324,7 +333,7 @@ describe('Sales Invoice API (/api/v1/invoices)', () => {
       expect(resZeroQty.status).toBe(400);
 
       // Price <= 0
-      const resZeroPrice = await request(appInstance).post('/api/v1/invoices').send({
+      const resZeroPrice = await req.post('/api/v1/invoices').send({
         invoiceDate: '2026-10-29',
         customerName: 'Zero Price Corp',
         agentId: activeAgentId,
@@ -333,7 +342,7 @@ describe('Sales Invoice API (/api/v1/invoices)', () => {
       expect(resZeroPrice.status).toBe(400);
 
       // Tax rate > 100
-      const resHighTax = await request(appInstance).post('/api/v1/invoices').send({
+      const resHighTax = await req.post('/api/v1/invoices').send({
         invoiceDate: '2026-10-29',
         customerName: 'High Tax Corp',
         agentId: activeAgentId,
@@ -342,7 +351,7 @@ describe('Sales Invoice API (/api/v1/invoices)', () => {
       expect(resHighTax.status).toBe(400);
 
       // Empty items array
-      const resEmptyItems = await request(appInstance).post('/api/v1/invoices').send({
+      const resEmptyItems = await req.post('/api/v1/invoices').send({
         invoiceDate: '2026-10-29',
         customerName: 'Empty Items Corp',
         agentId: activeAgentId,
@@ -357,7 +366,7 @@ describe('Sales Invoice API (/api/v1/invoices)', () => {
     const testInvoiceNumber = 'INV-RETRIEVE-001';
 
     beforeEach(async () => {
-      const res = await request(appInstance)
+      const res = await req
         .post('/api/v1/invoices')
         .send({
           invoiceNumber: testInvoiceNumber,
@@ -380,7 +389,7 @@ describe('Sales Invoice API (/api/v1/invoices)', () => {
     });
 
     it('retrieves an invoice by ID with nested line items', async () => {
-      const res = await request(appInstance).get(`/api/v1/invoices/${createdInvoiceId}`);
+      const res = await req.get(`/api/v1/invoices/${createdInvoiceId}`);
       expect(res.status).toBe(200);
       expect(res.body.id).toBe(createdInvoiceId);
       expect(res.body.invoiceNumber).toBe(testInvoiceNumber);
@@ -392,7 +401,7 @@ describe('Sales Invoice API (/api/v1/invoices)', () => {
     });
 
     it('returns 404 when retrieving a non-existent invoice ID', async () => {
-      const res = await request(appInstance).get(`/api/v1/invoices/${randomUUID()}`);
+      const res = await req.get(`/api/v1/invoices/${randomUUID()}`);
       expect(res.status).toBe(404);
       expect(res.body.error).toMatchObject({
         code: 'NOT_FOUND',
@@ -400,7 +409,7 @@ describe('Sales Invoice API (/api/v1/invoices)', () => {
     });
 
     it('retrieves an invoice by invoice number with nested line items', async () => {
-      const res = await request(appInstance).get(`/api/v1/invoices/by-number/${testInvoiceNumber}`);
+      const res = await req.get(`/api/v1/invoices/by-number/${testInvoiceNumber}`);
       expect(res.status).toBe(200);
       expect(res.body.id).toBe(createdInvoiceId);
       expect(res.body.invoiceNumber).toBe(testInvoiceNumber);
@@ -408,7 +417,7 @@ describe('Sales Invoice API (/api/v1/invoices)', () => {
     });
 
     it('returns 404 when retrieving a non-existent invoice number', async () => {
-      const res = await request(appInstance).get('/api/v1/invoices/by-number/INV-NONEXISTENT-999');
+      const res = await req.get('/api/v1/invoices/by-number/INV-NONEXISTENT-999');
       expect(res.status).toBe(404);
       expect(res.body.error).toMatchObject({
         code: 'NOT_FOUND',
@@ -417,7 +426,7 @@ describe('Sales Invoice API (/api/v1/invoices)', () => {
     });
 
     it('lists invoices with filtering by agent and pagination', async () => {
-      const res = await request(appInstance)
+      const res = await req
         .get('/api/v1/invoices')
         .query({ agentId: activeAgentId, page: 1, pageSize: 10 });
 
@@ -428,3 +437,4 @@ describe('Sales Invoice API (/api/v1/invoices)', () => {
     });
   });
 });
+

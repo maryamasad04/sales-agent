@@ -1,17 +1,26 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import request from 'supertest';
 import { randomUUID } from 'crypto';
-import { AllocationStatus, Prisma } from '@prisma/client';
+import { AdminRole, AllocationStatus, Prisma } from '@prisma/client';
 import { createApp } from '../../src/app';
 import { InMemoryPayoutRepository } from '../../src/modules/payouts/payouts.repository';
+import { InMemoryAuthRepository } from '../../src/modules/auth/auth.repository';
+import { authenticatedRequest, createTestSession } from '../helpers/auth.helper';
 
 describe('Payout Ledger API (/api/v1/payouts)', () => {
   let appInstance: ReturnType<typeof createApp>;
   let payoutRepo: InMemoryPayoutRepository;
+  let authRepo: InMemoryAuthRepository;
+  let req: ReturnType<typeof authenticatedRequest>;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     payoutRepo = new InMemoryPayoutRepository();
-    appInstance = createApp({ payoutRepo });
+    authRepo = new InMemoryAuthRepository();
+
+    const session = await createTestSession(authRepo, { role: AdminRole.ADMIN });
+
+    appInstance = createApp({ payoutRepo, authRepo });
+    req = authenticatedRequest(appInstance, session.authHeader);
   });
 
   function createMockAllocation(
@@ -61,7 +70,7 @@ describe('Payout Ledger API (/api/v1/payouts)', () => {
   it('rejects recording payout against unapproved allocation with status PROPOSED', async () => {
     const { allocation } = createMockAllocation(AllocationStatus.PROPOSED, '50000.00');
 
-    const res = await request(appInstance).post('/api/v1/payouts').send({
+    const res = await req.post('/api/v1/payouts').send({
       allocationId: allocation.id,
       amount: '10000.00',
       paidOn: '2026-11-05',
@@ -77,7 +86,7 @@ describe('Payout Ledger API (/api/v1/payouts)', () => {
   it('records partial payout against approved allocation and updates status to PART_PAID', async () => {
     const { allocation } = createMockAllocation(AllocationStatus.APPROVED, '50000.00');
 
-    const res = await request(appInstance).post('/api/v1/payouts').send({
+    const res = await req.post('/api/v1/payouts').send({
       allocationId: allocation.id,
       amount: '20000.00',
       paidOn: '2026-11-05',
@@ -100,7 +109,7 @@ describe('Payout Ledger API (/api/v1/payouts)', () => {
     const { allocation } = createMockAllocation(AllocationStatus.APPROVED, '50000.00');
 
     // Pay 30,000.00 first
-    await request(appInstance).post('/api/v1/payouts').send({
+    await req.post('/api/v1/payouts').send({
       allocationId: allocation.id,
       amount: '30000.00',
       paidOn: '2026-11-05',
@@ -108,7 +117,7 @@ describe('Payout Ledger API (/api/v1/payouts)', () => {
     });
 
     // Pay remaining 20,000.00
-    const res = await request(appInstance).post('/api/v1/payouts').send({
+    const res = await req.post('/api/v1/payouts').send({
       allocationId: allocation.id,
       amount: '20000.00',
       paidOn: '2026-11-10',
@@ -128,7 +137,7 @@ describe('Payout Ledger API (/api/v1/payouts)', () => {
     const { allocation } = createMockAllocation(AllocationStatus.APPROVED, '50000.00');
 
     // Attempt to pay 60,000.00 against 50,000.00
-    const res = await request(appInstance).post('/api/v1/payouts').send({
+    const res = await req.post('/api/v1/payouts').send({
       allocationId: allocation.id,
       amount: '60000.00',
       paidOn: '2026-11-05',
@@ -146,7 +155,7 @@ describe('Payout Ledger API (/api/v1/payouts)', () => {
     const { allocation } = createMockAllocation(AllocationStatus.APPROVED, '50000.00');
 
     // Record payout of 50,000.00 (fully paid)
-    const payRes = await request(appInstance).post('/api/v1/payouts').send({
+    const payRes = await req.post('/api/v1/payouts').send({
       allocationId: allocation.id,
       amount: '50000.00',
       paidOn: '2026-11-05',
@@ -156,7 +165,7 @@ describe('Payout Ledger API (/api/v1/payouts)', () => {
     expect(payRes.body.allocationBalance.allocationStatus).toBe('PAID');
 
     // Reverse payout
-    const reverseRes = await request(appInstance)
+    const reverseRes = await req
       .post(`/api/v1/payouts/${payoutId}/reverse`)
       .send({
         reason: 'Bank transfer returned: incorrect beneficiary account number',
@@ -185,7 +194,7 @@ describe('Payout Ledger API (/api/v1/payouts)', () => {
   it('rejects duplicate reversal request on already reversed payout with 409 CONFLICT', async () => {
     const { allocation } = createMockAllocation(AllocationStatus.APPROVED, '30000.00');
 
-    const payRes = await request(appInstance).post('/api/v1/payouts').send({
+    const payRes = await req.post('/api/v1/payouts').send({
       allocationId: allocation.id,
       amount: '30000.00',
       paidOn: '2026-11-05',
@@ -194,14 +203,14 @@ describe('Payout Ledger API (/api/v1/payouts)', () => {
     const payoutId = payRes.body.id;
 
     // First reversal
-    const rev1 = await request(appInstance).post(`/api/v1/payouts/${payoutId}/reverse`).send({
+    const rev1 = await req.post(`/api/v1/payouts/${payoutId}/reverse`).send({
       reason: 'First reversal reason',
       effectivePeriod: '2026-11',
     });
     expect(rev1.status).toBe(200);
 
     // Second reversal attempt
-    const rev2 = await request(appInstance).post(`/api/v1/payouts/${payoutId}/reverse`).send({
+    const rev2 = await req.post(`/api/v1/payouts/${payoutId}/reverse`).send({
       reason: 'Duplicate reversal attempt',
       effectivePeriod: '2026-11',
     });
@@ -214,20 +223,20 @@ describe('Payout Ledger API (/api/v1/payouts)', () => {
   it('retrieves detailed allocation balance and payment history via GET /allocation/:id/balance', async () => {
     const { allocation } = createMockAllocation(AllocationStatus.APPROVED, '100000.00');
 
-    await request(appInstance).post('/api/v1/payouts').send({
+    await req.post('/api/v1/payouts').send({
       allocationId: allocation.id,
       amount: '40000.00',
       paidOn: '2026-11-01',
       paymentReference: 'TRF-01',
     });
-    await request(appInstance).post('/api/v1/payouts').send({
+    await req.post('/api/v1/payouts').send({
       allocationId: allocation.id,
       amount: '35000.00',
       paidOn: '2026-11-05',
       paymentReference: 'TRF-02',
     });
 
-    const res = await request(appInstance).get(
+    const res = await req.get(
       `/api/v1/payouts/allocation/${allocation.id}/balance`
     );
 
@@ -242,3 +251,4 @@ describe('Payout Ledger API (/api/v1/payouts)', () => {
     expect(res.body.payouts).toHaveLength(2);
   });
 });
+

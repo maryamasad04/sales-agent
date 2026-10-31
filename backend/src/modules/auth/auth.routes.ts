@@ -23,7 +23,7 @@ export function createAuthRouter(authRepo?: IAuthRepository): Router {
     }
   });
 
-  router.post('/logout', async (req: Request, res: Response, next: NextFunction) => {
+  router.post('/logout', requireAuth, async (req: Request, res: Response, next: NextFunction) => {
     try {
       const authHeader = req.headers.authorization;
       const sessionHeader = req.headers['x-session-token'];

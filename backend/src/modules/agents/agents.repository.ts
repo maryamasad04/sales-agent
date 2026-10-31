@@ -22,7 +22,7 @@ export class PrismaAgentRepository implements IAgentRepository {
         lastName: data.lastName,
         email: data.email,
         phone: data.phone,
-        referralCode: data.referralCode,
+        referralCode: data.referralCode || null,
         status: AgentStatus.ACTIVE,
       },
     });
@@ -41,6 +41,7 @@ export class PrismaAgentRepository implements IAgentRepository {
   }
 
   async findByReferralCode(referralCode: string): Promise<SalesAgent | null> {
+    if (!referralCode) return null;
     return prisma.salesAgent.findUnique({ where: { referralCode } });
   }
 
@@ -97,7 +98,7 @@ export class InMemoryAgentRepository implements IAgentRepository {
       lastName: data.lastName,
       email: data.email,
       phone: data.phone || null,
-      referralCode: data.referralCode,
+      referralCode: data.referralCode || null,
       status: AgentStatus.ACTIVE,
       createdAt: new Date(),
       updatedAt: new Date(),
@@ -125,8 +126,9 @@ export class InMemoryAgentRepository implements IAgentRepository {
   }
 
   async findByReferralCode(referralCode: string): Promise<SalesAgent | null> {
+    if (!referralCode) return null;
     for (const a of this.agents.values()) {
-      if (a.referralCode === referralCode) return a;
+      if (a.referralCode && a.referralCode === referralCode) return a;
     }
     return null;
   }

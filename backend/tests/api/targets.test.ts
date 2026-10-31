@@ -1,22 +1,32 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import request from 'supertest';
 import { randomUUID } from 'crypto';
+import { AdminRole } from '@prisma/client';
 import { createApp } from '../../src/app';
 import { InMemoryAgentRepository } from '../../src/modules/agents/agents.repository';
 import { InMemoryTargetRepository } from '../../src/modules/targets/targets.repository';
 import { InMemoryTeamRepository } from '../../src/modules/teams/teams.repository';
+import { InMemoryAuthRepository } from '../../src/modules/auth/auth.repository';
+import { authenticatedRequest, createTestSession } from '../helpers/auth.helper';
 
 describe('Targets API (/api/v1/targets)', () => {
   let appInstance: ReturnType<typeof createApp>;
   let targetRepo: InMemoryTargetRepository;
   let teamRepo: InMemoryTeamRepository;
   let agentRepo: InMemoryAgentRepository;
+  let authRepo: InMemoryAuthRepository;
+  let req: ReturnType<typeof authenticatedRequest>;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     targetRepo = new InMemoryTargetRepository();
     teamRepo = new InMemoryTeamRepository();
     agentRepo = new InMemoryAgentRepository();
-    appInstance = createApp({ targetRepo, teamRepo, agentRepo });
+    authRepo = new InMemoryAuthRepository();
+
+    const session = await createTestSession(authRepo, { role: AdminRole.ADMIN });
+
+    appInstance = createApp({ targetRepo, teamRepo, agentRepo, authRepo });
+    req = authenticatedRequest(appInstance, session.authHeader);
   });
 
   describe('Team Targets (Existing Workflow)', () => {
@@ -28,7 +38,7 @@ describe('Targets API (/api/v1/targets)', () => {
         targetAmount: '250000.00',
       };
 
-      const res = await request(appInstance)
+      const res = await req
         .post('/api/v1/targets')
         .send(payload);
 
@@ -49,7 +59,7 @@ describe('Targets API (/api/v1/targets)', () => {
         targetAmount: '250000.00',
       };
 
-      const res = await request(appInstance)
+      const res = await req
         .post('/api/v1/targets')
         .send(payload);
 
@@ -62,13 +72,13 @@ describe('Targets API (/api/v1/targets)', () => {
 
     it('rejects duplicate target for the same team and period with 409 DUPLICATE_RESOURCE', async () => {
       const team = await teamRepo.createTeam({ name: 'Beta Target Team' });
-      await request(appInstance).post('/api/v1/targets').send({
+      await req.post('/api/v1/targets').send({
         teamId: team.id,
         period: '2026-04',
         targetAmount: '100000.00',
       });
 
-      const res = await request(appInstance).post('/api/v1/targets').send({
+      const res = await req.post('/api/v1/targets').send({
         teamId: team.id,
         period: '2026-04',
         targetAmount: '120000.00',
@@ -85,22 +95,22 @@ describe('Targets API (/api/v1/targets)', () => {
       const team1 = await teamRepo.createTeam({ name: 'Team One' });
       const team2 = await teamRepo.createTeam({ name: 'Team Two' });
 
-      await request(appInstance).post('/api/v1/targets').send({
+      await req.post('/api/v1/targets').send({
         teamId: team1.id,
         period: '2026-01',
         targetAmount: '50000.00',
       });
-      await request(appInstance).post('/api/v1/targets').send({
+      await req.post('/api/v1/targets').send({
         teamId: team2.id,
         period: '2026-02',
         targetAmount: '75000.00',
       });
 
-      const resAll = await request(appInstance).get('/api/v1/targets');
+      const resAll = await req.get('/api/v1/targets');
       expect(resAll.status).toBe(200);
       expect(resAll.body).toHaveLength(2);
 
-      const resPeriod = await request(appInstance).get('/api/v1/targets?period=2026-01');
+      const resPeriod = await req.get('/api/v1/targets?period=2026-01');
       expect(resPeriod.status).toBe(200);
       expect(resPeriod.body).toHaveLength(1);
       expect(resPeriod.body[0].teamId).toBe(team1.id);
@@ -108,18 +118,18 @@ describe('Targets API (/api/v1/targets)', () => {
 
     it('retrieves and updates target by ID', async () => {
       const team = await teamRepo.createTeam({ name: 'Team Three' });
-      const created = await request(appInstance).post('/api/v1/targets').send({
+      const created = await req.post('/api/v1/targets').send({
         teamId: team.id,
         period: '2026-05',
         targetAmount: '300000.00',
       });
       const targetId = created.body.id;
 
-      const getRes = await request(appInstance).get(`/api/v1/targets/${targetId}`);
+      const getRes = await req.get(`/api/v1/targets/${targetId}`);
       expect(getRes.status).toBe(200);
       expect(getRes.body.targetAmount).toBe('300000.00');
 
-      const patchRes = await request(appInstance)
+      const patchRes = await req
         .patch(`/api/v1/targets/${targetId}`)
         .send({ targetAmount: '320000.00' });
       expect(patchRes.status).toBe(200);
@@ -128,7 +138,7 @@ describe('Targets API (/api/v1/targets)', () => {
 
     it('rejects invalid period format with 400 VALIDATION_FAILED', async () => {
       const team = await teamRepo.createTeam({ name: 'Team Four' });
-      const res = await request(appInstance).post('/api/v1/targets').send({
+      const res = await req.post('/api/v1/targets').send({
         teamId: team.id,
         period: 'invalid-month',
         targetAmount: '100000.00',
@@ -157,7 +167,7 @@ describe('Targets API (/api/v1/targets)', () => {
         targetAmount: '180000.00',
       };
 
-      const res = await request(appInstance)
+      const res = await req
         .post('/api/v1/targets')
         .send(payload);
 
@@ -178,7 +188,7 @@ describe('Targets API (/api/v1/targets)', () => {
         targetAmount: '180000.00',
       };
 
-      const res = await request(appInstance)
+      const res = await req
         .post('/api/v1/targets')
         .send(payload);
 
@@ -198,13 +208,13 @@ describe('Targets API (/api/v1/targets)', () => {
         referralCode: 'REF-TGT02',
       });
 
-      await request(appInstance).post('/api/v1/targets').send({
+      await req.post('/api/v1/targets').send({
         agentId: agent.id,
         period: '2026-07',
         targetAmount: '150000.00',
       });
 
-      const res = await request(appInstance).post('/api/v1/targets').send({
+      const res = await req.post('/api/v1/targets').send({
         agentId: agent.id,
         period: '2026-07',
         targetAmount: '175000.00',
@@ -218,7 +228,7 @@ describe('Targets API (/api/v1/targets)', () => {
     });
 
     it('rejects target creation when neither teamId nor agentId is provided with 400 VALIDATION_FAILED', async () => {
-      const res = await request(appInstance).post('/api/v1/targets').send({
+      const res = await req.post('/api/v1/targets').send({
         period: '2026-08',
         targetAmount: '200000.00',
       });
@@ -243,21 +253,22 @@ describe('Targets API (/api/v1/targets)', () => {
         referralCode: 'REF-TGT04',
       });
 
-      await request(appInstance).post('/api/v1/targets').send({
+      await req.post('/api/v1/targets').send({
         agentId: agent1.id,
         period: '2026-09',
         targetAmount: '110000.00',
       });
-      await request(appInstance).post('/api/v1/targets').send({
+      await req.post('/api/v1/targets').send({
         agentId: agent2.id,
         period: '2026-09',
         targetAmount: '130000.00',
       });
 
-      const resAgent1 = await request(appInstance).get(`/api/v1/targets?agentId=${agent1.id}`);
+      const resAgent1 = await req.get(`/api/v1/targets?agentId=${agent1.id}`);
       expect(resAgent1.status).toBe(200);
       expect(resAgent1.body).toHaveLength(1);
       expect(resAgent1.body[0].agentId).toBe(agent1.id);
     });
   });
 });
+

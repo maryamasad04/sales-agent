@@ -1,19 +1,29 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import request from 'supertest';
 import { randomUUID } from 'crypto';
+import { AdminRole } from '@prisma/client';
 import { createApp } from '../../src/app';
 import { InMemoryProductRepository } from '../../src/modules/products/products.repository';
 import { InMemoryAuditRepository } from '../../src/modules/audit/audit.repository';
+import { InMemoryAuthRepository } from '../../src/modules/auth/auth.repository';
+import { authenticatedRequest, createTestSession } from '../helpers/auth.helper';
 
 describe('Product Master API (/api/v1/products)', () => {
   let appInstance: ReturnType<typeof createApp>;
   let productRepo: InMemoryProductRepository;
   let auditRepo: InMemoryAuditRepository;
+  let authRepo: InMemoryAuthRepository;
+  let req: ReturnType<typeof authenticatedRequest>;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     productRepo = new InMemoryProductRepository();
     auditRepo = new InMemoryAuditRepository();
-    appInstance = createApp({ productRepo, auditRepo });
+    authRepo = new InMemoryAuthRepository();
+
+    const session = await createTestSession(authRepo, { role: AdminRole.ADMIN });
+
+    appInstance = createApp({ productRepo, auditRepo, authRepo });
+    req = authenticatedRequest(appInstance, session.authHeader);
   });
 
   describe('Product Creation', () => {
@@ -26,7 +36,7 @@ describe('Product Master API (/api/v1/products)', () => {
         currency: 'INR',
       };
 
-      const res = await request(appInstance)
+      const res = await req
         .post('/api/v1/products')
         .send(payload);
 
@@ -50,13 +60,13 @@ describe('Product Master API (/api/v1/products)', () => {
     });
 
     it('rejects duplicate product code with 409 DUPLICATE_RESOURCE', async () => {
-      await request(appInstance).post('/api/v1/products').send({
+      await req.post('/api/v1/products').send({
         productCode: 'PRD-DUP-01',
         name: 'Initial Product',
         unitPrice: '5000.00',
       });
 
-      const res = await request(appInstance).post('/api/v1/products').send({
+      const res = await req.post('/api/v1/products').send({
         productCode: 'PRD-DUP-01',
         name: 'Duplicate Product Attempt',
         unitPrice: '7500.00',
@@ -70,7 +80,7 @@ describe('Product Master API (/api/v1/products)', () => {
     });
 
     it('rejects invalid product code format with 400 VALIDATION_FAILED', async () => {
-      const res = await request(appInstance).post('/api/v1/products').send({
+      const res = await req.post('/api/v1/products').send({
         productCode: 'INVALID CODE with spaces!',
         name: 'Test Product',
         unitPrice: '1000.00',
@@ -81,7 +91,7 @@ describe('Product Master API (/api/v1/products)', () => {
     });
 
     it('rejects non-positive unit price with 400 VALIDATION_FAILED', async () => {
-      const res = await request(appInstance).post('/api/v1/products').send({
+      const res = await req.post('/api/v1/products').send({
         productCode: 'PRD-ZERO',
         name: 'Zero Price Product',
         unitPrice: '0.00',
@@ -92,7 +102,7 @@ describe('Product Master API (/api/v1/products)', () => {
     });
 
     it('rejects unit price with more than 2 decimal places with 400 VALIDATION_FAILED', async () => {
-      const res = await request(appInstance).post('/api/v1/products').send({
+      const res = await req.post('/api/v1/products').send({
         productCode: 'PRD-DEC',
         name: 'Invalid Decimal Product',
         unitPrice: '99.999',
@@ -105,13 +115,13 @@ describe('Product Master API (/api/v1/products)', () => {
 
   describe('Product Retrieval', () => {
     it('retrieves product by ID with 200 OK', async () => {
-      const created = await request(appInstance).post('/api/v1/products').send({
+      const created = await req.post('/api/v1/products').send({
         productCode: 'PRD-GET-01',
         name: 'Retrievable Product',
         unitPrice: '15000.00',
       });
 
-      const res = await request(appInstance).get(`/api/v1/products/${created.body.id}`);
+      const res = await req.get(`/api/v1/products/${created.body.id}`);
       expect(res.status).toBe(200);
       expect(res.body.id).toBe(created.body.id);
       expect(res.body.productCode).toBe('PRD-GET-01');
@@ -120,7 +130,7 @@ describe('Product Master API (/api/v1/products)', () => {
 
     it('returns 404 NOT_FOUND for non-existent product ID', async () => {
       const nonExistentId = randomUUID();
-      const res = await request(appInstance).get(`/api/v1/products/${nonExistentId}`);
+      const res = await req.get(`/api/v1/products/${nonExistentId}`);
       expect(res.status).toBe(404);
       expect(res.body.error).toMatchObject({
         code: 'NOT_FOUND',
@@ -129,24 +139,24 @@ describe('Product Master API (/api/v1/products)', () => {
     });
 
     it('lists products with search and status filters and pagination metadata', async () => {
-      await request(appInstance).post('/api/v1/products').send({
+      await req.post('/api/v1/products').send({
         productCode: 'PRD-SRCH-A',
         name: 'Database Connector Pro',
         unitPrice: '20000.00',
       });
-      await request(appInstance).post('/api/v1/products').send({
+      await req.post('/api/v1/products').send({
         productCode: 'PRD-SRCH-B',
         name: 'API Gateway Standard',
         unitPrice: '35000.00',
       });
 
-      const searchRes = await request(appInstance).get('/api/v1/products?search=Gateway');
+      const searchRes = await req.get('/api/v1/products?search=Gateway');
       expect(searchRes.status).toBe(200);
       expect(searchRes.body.items).toHaveLength(1);
       expect(searchRes.body.items[0].productCode).toBe('PRD-SRCH-B');
       expect(searchRes.body.total).toBe(1);
 
-      const allRes = await request(appInstance).get('/api/v1/products?page=1&pageSize=10');
+      const allRes = await req.get('/api/v1/products?page=1&pageSize=10');
       expect(allRes.status).toBe(200);
       expect(allRes.body.items.length).toBeGreaterThanOrEqual(2);
       expect(allRes.body.page).toBe(1);
@@ -156,13 +166,13 @@ describe('Product Master API (/api/v1/products)', () => {
 
   describe('Product Updates and Lifecycle', () => {
     it('updates product details successfully and logs audit', async () => {
-      const created = await request(appInstance).post('/api/v1/products').send({
+      const created = await req.post('/api/v1/products').send({
         productCode: 'PRD-UPD-01',
         name: 'Original Name',
         unitPrice: '10000.00',
       });
 
-      const patchRes = await request(appInstance)
+      const patchRes = await req
         .patch(`/api/v1/products/${created.body.id}`)
         .send({
           name: 'Updated Name',
@@ -182,21 +192,22 @@ describe('Product Master API (/api/v1/products)', () => {
     });
 
     it('deactivates and activates product status', async () => {
-      const created = await request(appInstance).post('/api/v1/products').send({
+      const created = await req.post('/api/v1/products').send({
         productCode: 'PRD-LIFE-01',
         name: 'Lifecycle Product',
         unitPrice: '8000.00',
       });
 
       // Deactivate
-      const deactRes = await request(appInstance).post(`/api/v1/products/${created.body.id}/deactivate`);
+      const deactRes = await req.post(`/api/v1/products/${created.body.id}/deactivate`);
       expect(deactRes.status).toBe(200);
       expect(deactRes.body.status).toBe('INACTIVE');
 
       // Activate
-      const actRes = await request(appInstance).post(`/api/v1/products/${created.body.id}/activate`);
+      const actRes = await req.post(`/api/v1/products/${created.body.id}/activate`);
       expect(actRes.status).toBe(200);
       expect(actRes.body.status).toBe('ACTIVE');
     });
   });
 });
+

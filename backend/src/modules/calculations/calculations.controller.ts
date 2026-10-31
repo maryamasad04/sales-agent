@@ -24,7 +24,8 @@ export class CalculationsController {
   public createDraft = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const dto = req.body as CreateCalculationDraftDto;
-      const result = await this.calcService.createDraftCalculation(dto);
+      const actorId = req.user?.id;
+      const result = await this.calcService.createDraftCalculation(dto, actorId);
       res.status(201).json(result);
     } catch (error) {
       next(error);
@@ -43,6 +44,10 @@ export class CalculationsController {
   public approve = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const dto = req.body as ApproveCalculationDto;
+      // Enforce server-side authenticated identity: ignore client spoofing
+      if (req.user?.id) {
+        dto.actorId = req.user.id;
+      }
       const result = await this.calcService.approveCalculation(req.params.calculationId, dto);
       res.status(200).json(result);
     } catch (error) {
@@ -53,6 +58,10 @@ export class CalculationsController {
   public reject = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const dto = req.body as RejectCalculationDto;
+      // Enforce server-side authenticated identity: ignore client spoofing
+      if (req.user?.id) {
+        dto.actorId = req.user.id;
+      }
       const result = await this.calcService.rejectCalculation(req.params.calculationId, dto);
       res.status(200).json(result);
     } catch (error) {

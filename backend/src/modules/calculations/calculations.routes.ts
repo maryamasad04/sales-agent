@@ -1,5 +1,11 @@
 import { Router } from 'express';
 import { validateRequest } from '../../shared/middleware/validate.middleware';
+import {
+  allowAllRoles,
+  allowApprovalRoles,
+  allowPreviewRoles,
+  allowWriteRoles,
+} from '../auth/auth.middleware';
 import { IAgentRepository, PrismaAgentRepository } from '../agents/agents.repository';
 import { IRulesRepository, PrismaRulesRepository } from '../incentives/rules.repository';
 import { ISalesRepository, PrismaSalesRepository } from '../sales/sales.repository';
@@ -45,20 +51,41 @@ export function createCalculationsRouter(deps?: {
   const controller = new CalculationsController(service);
 
   // Preview endpoint (runs calculation without persisting)
-  router.post('/preview', validateRequest({ body: previewCalculationSchema }), controller.preview);
+  router.post(
+    '/preview',
+    allowPreviewRoles,
+    validateRequest({ body: previewCalculationSchema }),
+    controller.preview
+  );
 
   // Create Draft Calculation
-  router.post('/', validateRequest({ body: createCalculationDraftSchema }), controller.createDraft);
+  router.post(
+    '/',
+    allowWriteRoles,
+    validateRequest({ body: createCalculationDraftSchema }),
+    controller.createDraft
+  );
 
   // List calculations
-  router.get('/', validateRequest({ query: listCalculationsQuerySchema }), controller.list);
+  router.get(
+    '/',
+    allowAllRoles,
+    validateRequest({ query: listCalculationsQuerySchema }),
+    controller.list
+  );
 
   // Get calculation details
-  router.get('/:calculationId', validateRequest({ params: calculationIdParamSchema }), controller.getById);
+  router.get(
+    '/:calculationId',
+    allowAllRoles,
+    validateRequest({ params: calculationIdParamSchema }),
+    controller.getById
+  );
 
   // Approve calculation snapshot (immutable record)
   router.post(
     '/:calculationId/approve',
+    allowApprovalRoles,
     validateRequest({ params: calculationIdParamSchema, body: approveCalculationSchema }),
     controller.approve
   );
@@ -66,6 +93,7 @@ export function createCalculationsRouter(deps?: {
   // Reject calculation draft with reason
   router.post(
     '/:calculationId/reject',
+    allowApprovalRoles,
     validateRequest({ params: calculationIdParamSchema, body: rejectCalculationSchema }),
     controller.reject
   );

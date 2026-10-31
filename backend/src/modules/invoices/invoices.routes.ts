@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { validateRequest } from '../../shared/middleware/validate.middleware';
+import { allowAllRoles, allowWriteRoles } from '../auth/auth.middleware';
 import { IAgentRepository, PrismaAgentRepository } from '../agents/agents.repository';
 import { IAuditRepository, PrismaAuditRepository } from '../audit/audit.repository';
 import { IProductRepository, PrismaProductRepository } from '../products/products.repository';
@@ -30,24 +31,28 @@ export function createInvoicesRouter(
 
   router.post(
     '/',
+    allowWriteRoles,
     validateRequest({ body: createInvoiceSchema }),
     controller.create
   );
 
   router.get(
     '/',
+    allowAllRoles,
     validateRequest({ query: listInvoicesQuerySchema }),
     controller.list
   );
 
   router.get(
     '/by-number/:invoiceNumber',
+    allowAllRoles,
     validateRequest({ params: invoiceNumberParamSchema }),
     controller.getByNumber
   );
 
   router.get(
     '/:invoiceId',
+    allowAllRoles,
     validateRequest({ params: invoiceIdParamSchema }),
     controller.getById
   );

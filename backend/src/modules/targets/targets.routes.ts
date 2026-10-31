@@ -11,6 +11,7 @@ import {
   updateTargetSchema,
 } from './targets.validation';
 import { validateRequest } from '../../shared/middleware/validate.middleware';
+import { allowAllRoles, allowWriteRoles } from '../auth/auth.middleware';
 
 export function createTargetsRouter(
   targetRepo?: ITargetRepository,
@@ -26,24 +27,28 @@ export function createTargetsRouter(
 
   router.post(
     '/',
+    allowWriteRoles,
     validateRequest({ body: createTargetSchema }),
     controller.create
   );
 
   router.get(
     '/',
+    allowAllRoles,
     validateRequest({ query: listTargetsQuerySchema }),
     controller.list
   );
 
   router.get(
     '/:targetId',
+    allowAllRoles,
     validateRequest({ params: targetIdParamSchema }),
     controller.getById
   );
 
   router.patch(
     '/:targetId',
+    allowWriteRoles,
     validateRequest({ params: targetIdParamSchema, body: updateTargetSchema }),
     controller.update
   );

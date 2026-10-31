@@ -1,8 +1,21 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import request from 'supertest';
-import app from '../../src/app';
+import { AdminRole } from '@prisma/client';
+import { createApp } from '../../src/app';
+import { InMemoryAuthRepository } from '../../src/modules/auth/auth.repository';
+import { authenticatedRequest, createTestSession } from '../helpers/auth.helper';
 
 describe('Incentives API (POST /api/v1/incentive-rules/preview)', () => {
+  let appInstance: ReturnType<typeof createApp>;
+  let authRepo: InMemoryAuthRepository;
+  let req: ReturnType<typeof authenticatedRequest>;
+
+  beforeEach(async () => {
+    authRepo = new InMemoryAuthRepository();
+    const session = await createTestSession(authRepo, { role: AdminRole.ADMIN });
+    appInstance = createApp({ authRepo });
+    req = authenticatedRequest(appInstance, session.authHeader);
+  });
   it('successfully calculates Pattern B incentive pool and allocations', async () => {
     const payload = {
       targetAmount: '250000.00',
@@ -24,7 +37,7 @@ describe('Incentives API (POST /api/v1/incentive-rules/preview)', () => {
       },
     };
 
-    const res = await request(app)
+    const res = await req
       .post('/api/v1/incentive-rules/preview')
       .send(payload);
 
@@ -107,7 +120,7 @@ describe('Incentives API (POST /api/v1/incentive-rules/preview)', () => {
       },
     };
 
-    const res = await request(app)
+    const res = await req
       .post('/api/v1/incentive-rules/preview')
       .send(payload);
 
@@ -139,7 +152,7 @@ describe('Incentives API (POST /api/v1/incentive-rules/preview)', () => {
       },
     };
 
-    const res = await request(app)
+    const res = await req
       .post('/api/v1/incentive-rules/preview')
       .send(payload);
 
@@ -150,7 +163,7 @@ describe('Incentives API (POST /api/v1/incentive-rules/preview)', () => {
   });
 
   it('returns 400 VALIDATION_FAILED when payload is malformed', async () => {
-    const res = await request(app)
+    const res = await req
       .post('/api/v1/incentive-rules/preview')
       .send({ targetAmount: 'NOT_A_NUMBER' });
 
@@ -161,3 +174,4 @@ describe('Incentives API (POST /api/v1/incentive-rules/preview)', () => {
     expect(res.body.error.details).toBeDefined();
   });
 });
+

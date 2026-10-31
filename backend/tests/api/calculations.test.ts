@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import request from 'supertest';
 import { randomUUID } from 'crypto';
+import { AdminRole } from '@prisma/client';
 import { createApp } from '../../src/app';
 import { InMemoryAgentRepository } from '../../src/modules/agents/agents.repository';
 import { InMemoryCalculationRepository } from '../../src/modules/calculations/calculations.repository';
@@ -8,6 +9,8 @@ import { InMemoryRulesRepository } from '../../src/modules/incentives/rules.repo
 import { InMemorySalesRepository } from '../../src/modules/sales/sales.repository';
 import { InMemoryTargetRepository } from '../../src/modules/targets/targets.repository';
 import { InMemoryTeamRepository } from '../../src/modules/teams/teams.repository';
+import { InMemoryAuthRepository } from '../../src/modules/auth/auth.repository';
+import { authenticatedRequest, createTestSession } from '../helpers/auth.helper';
 
 describe('Incentive Calculations API (/api/v1/incentive-calculations)', () => {
   let appInstance: ReturnType<typeof createApp>;
@@ -17,14 +20,21 @@ describe('Incentive Calculations API (/api/v1/incentive-calculations)', () => {
   let rulesRepo: InMemoryRulesRepository;
   let salesRepo: InMemorySalesRepository;
   let agentRepo: InMemoryAgentRepository;
+  let authRepo: InMemoryAuthRepository;
+  let req: ReturnType<typeof authenticatedRequest>;
+  let sessionAdminId: string;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     calcRepo = new InMemoryCalculationRepository();
     teamRepo = new InMemoryTeamRepository();
     targetRepo = new InMemoryTargetRepository();
     rulesRepo = new InMemoryRulesRepository();
     salesRepo = new InMemorySalesRepository();
     agentRepo = new InMemoryAgentRepository();
+    authRepo = new InMemoryAuthRepository();
+
+    const session = await createTestSession(authRepo, { role: AdminRole.ADMIN });
+    sessionAdminId = session.admin.id;
 
     appInstance = createApp({
       calcRepo,
@@ -33,7 +43,9 @@ describe('Incentive Calculations API (/api/v1/incentive-calculations)', () => {
       rulesRepo,
       salesRepo,
       agentRepo,
+      authRepo,
     });
+    req = authenticatedRequest(appInstance, session.authHeader);
   });
 
   async function seedTestEnvironment() {
@@ -137,7 +149,7 @@ describe('Incentive Calculations API (/api/v1/incentive-calculations)', () => {
     // Allocation:
     // Agent 1: (1,50,000 / 2,50,000) * 50,000 = 30,000.00
     // Agent 2: (1,00,000 / 2,50,000) * 50,000 = 20,000.00
-    const res = await request(appInstance)
+    const res = await req
       .post('/api/v1/incentive-calculations/preview')
       .send({
         teamId: team.id,
@@ -171,7 +183,7 @@ describe('Incentive Calculations API (/api/v1/incentive-calculations)', () => {
       attribution: { agentId: agent1.id, method: 'REFERRAL_CODE' },
     });
 
-    const res1 = await request(appInstance)
+    const res1 = await req
       .post('/api/v1/incentive-calculations')
       .send({ teamId: team.id, period: '2026-10' });
 
@@ -180,7 +192,7 @@ describe('Incentive Calculations API (/api/v1/incentive-calculations)', () => {
     expect(res1.body.status).toBe('DRAFT');
     expect(res1.body.allocations[0].status).toBe('PROPOSED');
 
-    const res2 = await request(appInstance)
+    const res2 = await req
       .post('/api/v1/incentive-calculations')
       .send({ teamId: team.id, period: '2026-10' });
 
@@ -190,7 +202,7 @@ describe('Incentive Calculations API (/api/v1/incentive-calculations)', () => {
 
   it('approves a calculation snapshot and promotes allocations to APPROVED', async () => {
     const { team, agent1 } = await seedTestEnvironment();
-    const adminId = randomUUID();
+    const adminId = sessionAdminId;
 
     await salesRepo.create({
       sourceSystem: 'STORE_STUDIO',
@@ -202,13 +214,13 @@ describe('Incentive Calculations API (/api/v1/incentive-calculations)', () => {
       attribution: { agentId: agent1.id, method: 'REFERRAL_CODE' },
     });
 
-    const draftRes = await request(appInstance)
+    const draftRes = await req
       .post('/api/v1/incentive-calculations')
       .send({ teamId: team.id, period: '2026-10' });
 
     const calcId = draftRes.body.id;
 
-    const approveRes = await request(appInstance)
+    const approveRes = await req
       .post(`/api/v1/incentive-calculations/${calcId}/approve`)
       .send({ actorId: adminId });
 
@@ -233,21 +245,21 @@ describe('Incentive Calculations API (/api/v1/incentive-calculations)', () => {
     });
 
     // Create Draft 1 and Draft 2
-    const draft1 = await request(appInstance)
+    const draft1 = await req
       .post('/api/v1/incentive-calculations')
       .send({ teamId: team.id, period: '2026-10' });
-    const draft2 = await request(appInstance)
+    const draft2 = await req
       .post('/api/v1/incentive-calculations')
       .send({ teamId: team.id, period: '2026-10' });
 
     // Approve Draft 1
-    const app1 = await request(appInstance)
+    const app1 = await req
       .post(`/api/v1/incentive-calculations/${draft1.body.id}/approve`)
       .send({});
     expect(app1.status).toBe(200);
 
     // Attempting to approve Draft 2 for same team + period must be rejected
-    const app2 = await request(appInstance)
+    const app2 = await req
       .post(`/api/v1/incentive-calculations/${draft2.body.id}/approve`)
       .send({});
     expect(app2.status).toBe(409);
@@ -280,21 +292,21 @@ describe('Incentive Calculations API (/api/v1/incentive-calculations)', () => {
       status: 'PENDING_ATTRIBUTION',
     });
 
-    const draft = await request(appInstance)
+    const draft = await req
       .post('/api/v1/incentive-calculations')
       .send({ teamId: team.id, period: '2026-10' });
 
     expect(draft.body.policyWarnings).toHaveLength(1);
 
     // Attempt approval without acknowledging unresolved pending attributions
-    const rejectApprove = await request(appInstance)
+    const rejectApprove = await req
       .post(`/api/v1/incentive-calculations/${draft.body.id}/approve`)
       .send({ ignorePendingAttributions: false });
 
     expect(rejectApprove.status).toBe(422);
 
     // Approve with explicit acknowledgement
-    const acceptApprove = await request(appInstance)
+    const acceptApprove = await req
       .post(`/api/v1/incentive-calculations/${draft.body.id}/approve`)
       .send({ ignorePendingAttributions: true });
 
@@ -305,18 +317,18 @@ describe('Incentive Calculations API (/api/v1/incentive-calculations)', () => {
   it('rejects a draft calculation with mandatory reason', async () => {
     const { team } = await seedTestEnvironment();
 
-    const draft = await request(appInstance)
+    const draft = await req
       .post('/api/v1/incentive-calculations')
       .send({ teamId: team.id, period: '2026-10' });
 
     // Missing reason -> 400
-    const noReason = await request(appInstance)
+    const noReason = await req
       .post(`/api/v1/incentive-calculations/${draft.body.id}/reject`)
       .send({ reason: '' });
     expect(noReason.status).toBe(400);
 
     // Valid rejection
-    const rejected = await request(appInstance)
+    const rejected = await req
       .post(`/api/v1/incentive-calculations/${draft.body.id}/reject`)
       .send({ reason: 'Dispute over sales cutoff timestamp. Re-computing draft after data sync.' });
 
@@ -327,3 +339,4 @@ describe('Incentive Calculations API (/api/v1/incentive-calculations)', () => {
     );
   });
 });
+

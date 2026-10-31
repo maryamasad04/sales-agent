@@ -8,7 +8,8 @@ export class ProductsController {
   public create = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const dto = req.body as CreateProductDto;
-      const product = await this.productsService.createProduct(dto);
+      const actor = req.user ? { id: req.user.id, email: req.user.email } : undefined;
+      const product = await this.productsService.createProduct(dto, actor);
       res.status(201).json(product);
     } catch (error) {
       next(error);
@@ -37,7 +38,8 @@ export class ProductsController {
   public update = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const dto = req.body as UpdateProductDto;
-      const product = await this.productsService.updateProduct(req.params.productId, dto);
+      const actor = req.user ? { id: req.user.id, email: req.user.email } : undefined;
+      const product = await this.productsService.updateProduct(req.params.productId, dto, actor);
       res.status(200).json(product);
     } catch (error) {
       next(error);
@@ -46,7 +48,8 @@ export class ProductsController {
 
   public deactivate = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const product = await this.productsService.deactivateProduct(req.params.productId);
+      const actor = req.user ? { id: req.user.id, email: req.user.email } : undefined;
+      const product = await this.productsService.deactivateProduct(req.params.productId, actor);
       res.status(200).json(product);
     } catch (error) {
       next(error);
@@ -55,7 +58,8 @@ export class ProductsController {
 
   public activate = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const product = await this.productsService.activateProduct(req.params.productId);
+      const actor = req.user ? { id: req.user.id, email: req.user.email } : undefined;
+      const product = await this.productsService.activateProduct(req.params.productId, actor);
       res.status(200).json(product);
     } catch (error) {
       next(error);

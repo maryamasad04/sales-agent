@@ -11,6 +11,7 @@ import {
   updateTeamSchema,
 } from './teams.validation';
 import { validateRequest } from '../../shared/middleware/validate.middleware';
+import { allowAllRoles, allowWriteRoles } from '../auth/auth.middleware';
 
 export function createTeamsRouter(teamRepo?: ITeamRepository, agentRepo?: IAgentRepository): Router {
   const router = Router();
@@ -21,38 +22,44 @@ export function createTeamsRouter(teamRepo?: ITeamRepository, agentRepo?: IAgent
 
   router.post(
     '/',
+    allowWriteRoles,
     validateRequest({ body: createTeamSchema }),
     controller.create
   );
 
-  router.get('/', controller.list);
+  router.get('/', allowAllRoles, controller.list);
 
   router.get(
     '/:teamId',
+    allowAllRoles,
     validateRequest({ params: teamIdParamSchema }),
     controller.getById
   );
 
   router.patch(
     '/:teamId',
+    allowWriteRoles,
     validateRequest({ params: teamIdParamSchema, body: updateTeamSchema }),
     controller.update
   );
 
   router.post(
     '/:teamId/members',
+    allowWriteRoles,
     validateRequest({ params: teamIdParamSchema, body: assignMemberSchema }),
     controller.assignMember
   );
 
   router.delete(
     '/:teamId/members/:membershipId',
+    allowWriteRoles,
     validateRequest({ params: membershipParamSchema }),
     controller.endMembership
   );
 
   router.get(
     '/:teamId/members',
+    allowAllRoles,
     validateRequest({ params: teamIdParamSchema }),
     controller.listMembers
   );

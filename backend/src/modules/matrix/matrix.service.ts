@@ -21,6 +21,25 @@ export interface FormattedMatrixTierResponse {
   updatedAt: string;
 }
 
+export interface MatrixUncoveredRange {
+  type: 'BELOW_MINIMUM' | 'GAP_BETWEEN_TIERS' | 'ABOVE_MAXIMUM';
+  label: string;
+  from?: string;
+  to?: string;
+  description: string;
+}
+
+export interface MatrixCoverageResponse {
+  tierCount: number;
+  activeTierCount: number;
+  lowestMinSales: string | null;
+  highestMaxSales: string | null;
+  hasGaps: boolean;
+  uncoveredRanges: MatrixUncoveredRange[];
+  status: 'NO_ACTIVE_TIERS' | 'ACTIVE_WITH_GAPS' | 'ACTIVE_CONTINUOUS';
+  statusMessage: string;
+}
+
 export interface RateLookupResponse {
   salesAmount: string;
   matched: boolean;
@@ -275,6 +294,89 @@ export class MatrixService {
     }
   }
 
+  async getCoverage(): Promise<MatrixCoverageResponse> {
+    const allTiers = await this.matrixRepo.findMany();
+    const activeTiers = allTiers.filter((t) => t.status === MatrixTierStatus.ACTIVE);
+
+    if (activeTiers.length === 0) {
+      return {
+        tierCount: allTiers.length,
+        activeTierCount: 0,
+        lowestMinSales: null,
+        highestMaxSales: null,
+        hasGaps: true,
+        uncoveredRanges: [
+          {
+            type: 'BELOW_MINIMUM',
+            label: 'All Sales Amounts',
+            description: 'No active commission tiers configured. All sales amounts require tier configuration.',
+          },
+        ],
+        status: 'NO_ACTIVE_TIERS',
+        statusMessage:
+          'No active commission tiers configured. Commission calculations will report Configuration Required for all sales amounts.',
+      };
+    }
+
+    const sorted = [...activeTiers].sort((a, b) =>
+      new Decimal(a.minSales.toString()).minus(new Decimal(b.minSales.toString())).toNumber()
+    );
+
+    const lowestMin = new Decimal(sorted[0].minSales.toString());
+    const highestMax = new Decimal(sorted[sorted.length - 1].maxSales.toString());
+    const uncoveredRanges: MatrixUncoveredRange[] = [];
+
+    if (lowestMin.gt(0)) {
+      uncoveredRanges.push({
+        type: 'BELOW_MINIMUM',
+        label: `₹0.00 to ₹${lowestMin.minus(0.01).toFixed(2)}`,
+        from: '0.00',
+        to: lowestMin.minus(0.01).toFixed(2),
+        description: `Sales below minimum configured threshold (₹${lowestMin.toFixed(2)}) are uncovered.`,
+      });
+    }
+
+    for (let i = 0; i < sorted.length - 1; i++) {
+      const currentMax = new Decimal(sorted[i].maxSales.toString());
+      const nextMin = new Decimal(sorted[i + 1].minSales.toString());
+
+      if (nextMin.minus(currentMax).gt(0.01)) {
+        const gapFrom = currentMax.plus(0.01).toFixed(2);
+        const gapTo = nextMin.minus(0.01).toFixed(2);
+        uncoveredRanges.push({
+          type: 'GAP_BETWEEN_TIERS',
+          label: `₹${gapFrom} to ₹${gapTo}`,
+          from: gapFrom,
+          to: gapTo,
+          description: `Gap between '${sorted[i].tierName || `Tier ${i + 1}`}' and '${sorted[i + 1].tierName || `Tier ${i + 2}`}'.`,
+        });
+      }
+    }
+
+    uncoveredRanges.push({
+      type: 'ABOVE_MAXIMUM',
+      label: `Above ₹${highestMax.toFixed(2)}`,
+      from: highestMax.plus(0.01).toFixed(2),
+      description: `Sales exceeding maximum configured threshold (₹${highestMax.toFixed(2)}) are uncovered.`,
+    });
+
+    const hasInternalGaps = uncoveredRanges.some((r) => r.type === 'GAP_BETWEEN_TIERS');
+    const isContinuous = !hasInternalGaps && lowestMin.eq(0);
+
+    return {
+      tierCount: allTiers.length,
+      activeTierCount: activeTiers.length,
+      lowestMinSales: lowestMin.toFixed(2),
+      highestMaxSales: highestMax.toFixed(2),
+      hasGaps: uncoveredRanges.length > 0,
+      uncoveredRanges,
+      status: hasInternalGaps ? 'ACTIVE_WITH_GAPS' : (isContinuous ? 'ACTIVE_CONTINUOUS' : 'ACTIVE_WITH_GAPS'),
+      statusMessage: hasInternalGaps
+        ? 'Active configuration contains intermediate gaps between configured tiers. Sales within gaps will be flagged as Configuration Required.'
+        : `Active commission configuration covers sales from ₹${lowestMin.toFixed(2)} to ₹${highestMax.toFixed(2)}. Out-of-range sales will be flagged as Configuration Required without an invented fallback rate.`,
+    };
+  }
+
   /**
    * Deterministically resolves the configured commission rate for a given sales amount.
    * If the sales amount falls outside configured active ranges or into a gap, returns matched=false
@@ -306,7 +408,7 @@ export class MatrixService {
       tier: null,
       commissionRatePct: null,
       commissionRate: null,
-      unresolvedReason: `Sales amount ₹${sales.toFixed(2)} does not fall into any active commission slab. Fallback rates for gaps or out-of-range sales are currently unresolved.`,
+      unresolvedReason: `Sales amount ₹${sales.toFixed(2)} does not fall into any active commission slab. Configuration is required for this sales range; no invented fallback rate is applied.`,
     };
   }
 }

@@ -12,10 +12,22 @@ export const createAgentSchema = z.object({
   email: z.string().email('Invalid email address'),
   phone: z.string().max(20).optional().nullable(),
   referralCode: z
-    .string()
-    .min(2, 'Referral code must be at least 2 characters')
-    .max(30, 'Referral code must be at most 30 characters')
-    .regex(/^[A-Za-z0-9-_]+$/, 'Referral code must be alphanumeric and may contain hyphens or underscores'),
+    .preprocess(
+      (val) => {
+        if (val === undefined || val === null) return null;
+        if (typeof val === 'string' && val.trim() === '') return null;
+        return typeof val === 'string' ? val.trim() : val;
+      },
+      z
+        .string()
+        .min(2, 'Referral code must be at least 2 characters')
+        .max(30, 'Referral code must be at most 30 characters')
+        .regex(/^[A-Za-z0-9-_]+$/, 'Referral code must be alphanumeric and may contain hyphens or underscores')
+        .nullable()
+        .optional()
+    )
+    .optional()
+    .nullable(),
 });
 
 export const updateAgentSchema = z.object({

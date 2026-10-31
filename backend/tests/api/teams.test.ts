@@ -1,23 +1,33 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import request from 'supertest';
 import { randomUUID } from 'crypto';
+import { AdminRole } from '@prisma/client';
 import { createApp } from '../../src/app';
 import { InMemoryAgentRepository } from '../../src/modules/agents/agents.repository';
 import { InMemoryTeamRepository } from '../../src/modules/teams/teams.repository';
+import { InMemoryAuthRepository } from '../../src/modules/auth/auth.repository';
+import { authenticatedRequest, createTestSession } from '../helpers/auth.helper';
 
 describe('Teams API (/api/v1/teams)', () => {
   let appInstance: ReturnType<typeof createApp>;
   let teamRepo: InMemoryTeamRepository;
   let agentRepo: InMemoryAgentRepository;
+  let authRepo: InMemoryAuthRepository;
+  let req: ReturnType<typeof authenticatedRequest>;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     teamRepo = new InMemoryTeamRepository();
     agentRepo = new InMemoryAgentRepository();
-    appInstance = createApp({ teamRepo, agentRepo });
+    authRepo = new InMemoryAuthRepository();
+
+    const session = await createTestSession(authRepo, { role: AdminRole.ADMIN });
+
+    appInstance = createApp({ teamRepo, agentRepo, authRepo });
+    req = authenticatedRequest(appInstance, session.authHeader);
   });
 
   it('creates a team with 201 Created', async () => {
-    const res = await request(appInstance).post('/api/v1/teams').send({
+    const res = await req.post('/api/v1/teams').send({
       name: 'Alpha Sales Team',
       description: 'North region sales agents',
     });
@@ -32,11 +42,11 @@ describe('Teams API (/api/v1/teams)', () => {
   });
 
   it('rejects duplicate team name with 409 DUPLICATE_RESOURCE', async () => {
-    await request(appInstance).post('/api/v1/teams').send({
+    await req.post('/api/v1/teams').send({
       name: 'Beta Team',
     });
 
-    const res = await request(appInstance).post('/api/v1/teams').send({
+    const res = await req.post('/api/v1/teams').send({
       name: 'Beta Team',
     });
 
@@ -48,27 +58,27 @@ describe('Teams API (/api/v1/teams)', () => {
   });
 
   it('gets team by ID and lists teams', async () => {
-    const created = await request(appInstance).post('/api/v1/teams').send({
+    const created = await req.post('/api/v1/teams').send({
       name: 'Gamma Team',
     });
     const teamId = created.body.id;
 
-    const getRes = await request(appInstance).get(`/api/v1/teams/${teamId}`);
+    const getRes = await req.get(`/api/v1/teams/${teamId}`);
     expect(getRes.status).toBe(200);
     expect(getRes.body.name).toBe('Gamma Team');
 
-    const listRes = await request(appInstance).get('/api/v1/teams');
+    const listRes = await req.get('/api/v1/teams');
     expect(listRes.status).toBe(200);
     expect(listRes.body.length).toBeGreaterThanOrEqual(1);
   });
 
   it('updates team details successfully', async () => {
-    const created = await request(appInstance).post('/api/v1/teams').send({
+    const created = await req.post('/api/v1/teams').send({
       name: 'Delta Team',
     });
     const teamId = created.body.id;
 
-    const patchRes = await request(appInstance)
+    const patchRes = await req
       .patch(`/api/v1/teams/${teamId}`)
       .send({ description: 'Updated description', status: 'INACTIVE' });
 
@@ -88,7 +98,7 @@ describe('Teams API (/api/v1/teams)', () => {
       });
       const nonExistentTeamId = randomUUID();
 
-      const res = await request(appInstance)
+      const res = await req
         .post(`/api/v1/teams/${nonExistentTeamId}/members`)
         .send({
           agentId: agent.id,
@@ -106,7 +116,7 @@ describe('Teams API (/api/v1/teams)', () => {
       const team = await teamRepo.createTeam({ name: 'Zeta Team' });
       const nonExistentAgentId = randomUUID();
 
-      const res = await request(appInstance)
+      const res = await req
         .post(`/api/v1/teams/${team.id}/members`)
         .send({
           agentId: nonExistentAgentId,
@@ -133,7 +143,7 @@ describe('Teams API (/api/v1/teams)', () => {
       });
 
       // Existing future membership: [2026-06-01, 2026-07-01)
-      await request(appInstance)
+      await req
         .post(`/api/v1/teams/${team.id}/members`)
         .send({
           agentId: agent.id,
@@ -142,7 +152,7 @@ describe('Teams API (/api/v1/teams)', () => {
         });
 
       // Proposed: [2026-05-01, 2026-06-15) which overlaps with future membership
-      const res = await request(appInstance)
+      const res = await req
         .post(`/api/v1/teams/${team.id}/members`)
         .send({
           agentId: agent.id,
@@ -165,7 +175,7 @@ describe('Teams API (/api/v1/teams)', () => {
       });
 
       // Existing open-ended: [2026-01-01, null)
-      await request(appInstance)
+      await req
         .post(`/api/v1/teams/${team.id}/members`)
         .send({
           agentId: agent.id,
@@ -173,7 +183,7 @@ describe('Teams API (/api/v1/teams)', () => {
         });
 
       // Proposed: [2026-03-01, 2026-04-01)
-      const res = await request(appInstance)
+      const res = await req
         .post(`/api/v1/teams/${team.id}/members`)
         .send({
           agentId: agent.id,
@@ -196,7 +206,7 @@ describe('Teams API (/api/v1/teams)', () => {
       });
 
       // Period 1: [2026-01-01, 2026-02-01)
-      const res1 = await request(appInstance)
+      const res1 = await req
         .post(`/api/v1/teams/${team.id}/members`)
         .send({
           agentId: agent.id,
@@ -206,7 +216,7 @@ describe('Teams API (/api/v1/teams)', () => {
       expect(res1.status).toBe(201);
 
       // Period 2: [2026-02-01, 2026-03-01) touches boundary at 2026-02-01 without overlap
-      const res2 = await request(appInstance)
+      const res2 = await req
         .post(`/api/v1/teams/${team.id}/members`)
         .send({
           agentId: agent.id,
@@ -227,7 +237,7 @@ describe('Teams API (/api/v1/teams)', () => {
       });
 
       // Existing: [2026-01-01, 2026-06-01)
-      await request(appInstance)
+      await req
         .post(`/api/v1/teams/${team.id}/members`)
         .send({
           agentId: agent.id,
@@ -236,7 +246,7 @@ describe('Teams API (/api/v1/teams)', () => {
         });
 
       // Proposed: [2026-02-01, 2026-03-01)
-      const res = await request(appInstance)
+      const res = await req
         .post(`/api/v1/teams/${team.id}/members`)
         .send({
           agentId: agent.id,
@@ -259,7 +269,7 @@ describe('Teams API (/api/v1/teams)', () => {
       });
 
       // Existing: [2026-02-01, 2026-03-01)
-      await request(appInstance)
+      await req
         .post(`/api/v1/teams/${team.id}/members`)
         .send({
           agentId: agent.id,
@@ -268,7 +278,7 @@ describe('Teams API (/api/v1/teams)', () => {
         });
 
       // Proposed: [2026-01-01, 2026-06-01) wraps existing
-      const res = await request(appInstance)
+      const res = await req
         .post(`/api/v1/teams/${team.id}/members`)
         .send({
           agentId: agent.id,
@@ -291,7 +301,7 @@ describe('Teams API (/api/v1/teams)', () => {
       });
 
       // Existing: [2026-01-01, 2026-02-01)
-      await request(appInstance)
+      await req
         .post(`/api/v1/teams/${team.id}/members`)
         .send({
           agentId: agent.id,
@@ -300,7 +310,7 @@ describe('Teams API (/api/v1/teams)', () => {
         });
 
       // Proposed: [2026-01-31, 2026-03-01) starts 1 day before existing ends -> Overlap!
-      const res = await request(appInstance)
+      const res = await req
         .post(`/api/v1/teams/${team.id}/members`)
         .send({
           agentId: agent.id,
@@ -322,7 +332,7 @@ describe('Teams API (/api/v1/teams)', () => {
         referralCode: 'REF-INVD',
       });
 
-      const resEqual = await request(appInstance)
+      const resEqual = await req
         .post(`/api/v1/teams/${team.id}/members`)
         .send({
           agentId: agent.id,
@@ -332,7 +342,7 @@ describe('Teams API (/api/v1/teams)', () => {
       expect(resEqual.status).toBe(400);
       expect(resEqual.body.error.code).toBe('VALIDATION_FAILED');
 
-      const resBefore = await request(appInstance)
+      const resBefore = await req
         .post(`/api/v1/teams/${team.id}/members`)
         .send({
           agentId: agent.id,
@@ -354,7 +364,7 @@ describe('Teams API (/api/v1/teams)', () => {
         referralCode: 'REF-LEAD1',
       });
 
-      const res = await request(appInstance).post('/api/v1/teams').send({
+      const res = await req.post('/api/v1/teams').send({
         name: 'Leadership Team',
         teamLeadId: leadAgent.id,
       });
@@ -365,7 +375,7 @@ describe('Teams API (/api/v1/teams)', () => {
 
     it('returns 404 NOT_FOUND when team lead agent does not exist', async () => {
       const nonExistentLeadId = randomUUID();
-      const res = await request(appInstance).post('/api/v1/teams').send({
+      const res = await req.post('/api/v1/teams').send({
         name: 'Phantom Lead Team',
         teamLeadId: nonExistentLeadId,
       });
@@ -387,7 +397,7 @@ describe('Teams API (/api/v1/teams)', () => {
       });
       await agentRepo.update(inactiveAgent.id, { status: 'INACTIVE' as any });
 
-      const res = await request(appInstance).post('/api/v1/teams').send({
+      const res = await req.post('/api/v1/teams').send({
         name: 'Inactive Lead Team',
         teamLeadId: inactiveAgent.id,
       });
@@ -413,21 +423,21 @@ describe('Teams API (/api/v1/teams)', () => {
       });
 
       // Create team with lead 1
-      const created = await request(appInstance).post('/api/v1/teams').send({
+      const created = await req.post('/api/v1/teams').send({
         name: 'Reassign Lead Team',
         teamLeadId: leadAgent1.id,
       });
       expect(created.body.teamLeadId).toBe(leadAgent1.id);
 
       // Reassign to lead 2
-      const patchRes1 = await request(appInstance)
+      const patchRes1 = await req
         .patch(`/api/v1/teams/${created.body.id}`)
         .send({ teamLeadId: leadAgent2.id });
       expect(patchRes1.status).toBe(200);
       expect(patchRes1.body.teamLeadId).toBe(leadAgent2.id);
 
       // Unassign team lead with null
-      const patchRes2 = await request(appInstance)
+      const patchRes2 = await req
         .patch(`/api/v1/teams/${created.body.id}`)
         .send({ teamLeadId: null });
       expect(patchRes2.status).toBe(200);
@@ -435,4 +445,5 @@ describe('Teams API (/api/v1/teams)', () => {
     });
   });
 });
+
 

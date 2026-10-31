@@ -1,15 +1,25 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import request from 'supertest';
+import { AdminRole } from '@prisma/client';
 import { createApp } from '../../src/app';
 import { InMemoryRulesRepository } from '../../src/modules/incentives/rules.repository';
+import { InMemoryAuthRepository } from '../../src/modules/auth/auth.repository';
+import { authenticatedRequest, createTestSession } from '../helpers/auth.helper';
 
 describe('Incentive Rules Versioning API (/api/v1/incentive-rules)', () => {
   let appInstance: ReturnType<typeof createApp>;
   let rulesRepo: InMemoryRulesRepository;
+  let authRepo: InMemoryAuthRepository;
+  let req: ReturnType<typeof authenticatedRequest>;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     rulesRepo = new InMemoryRulesRepository();
-    appInstance = createApp({ rulesRepo });
+    authRepo = new InMemoryAuthRepository();
+
+    const session = await createTestSession(authRepo, { role: AdminRole.ADMIN });
+
+    appInstance = createApp({ rulesRepo, authRepo });
+    req = authenticatedRequest(appInstance, session.authHeader);
   });
 
   it('creates a draft incentive rule with version 1 and status DRAFT', async () => {
@@ -22,7 +32,7 @@ describe('Incentive Rules Versioning API (/api/v1/incentive-rules)', () => {
       effectiveTo: '2026-12-31',
     };
 
-    const res = await request(appInstance).post('/api/v1/incentive-rules').send(payload);
+    const res = await req.post('/api/v1/incentive-rules').send(payload);
 
     expect(res.status).toBe(201);
     expect(res.body).toMatchObject({
@@ -46,10 +56,10 @@ describe('Incentive Rules Versioning API (/api/v1/incentive-rules)', () => {
       effectiveFrom: '2026-01-01',
     };
 
-    const res1 = await request(appInstance).post('/api/v1/incentive-rules').send(payload);
+    const res1 = await req.post('/api/v1/incentive-rules').send(payload);
     expect(res1.body.version).toBe(1);
 
-    const res2 = await request(appInstance).post('/api/v1/incentive-rules').send({
+    const res2 = await req.post('/api/v1/incentive-rules').send({
       ...payload,
       targetMetRate: '0.1800',
     });
@@ -67,7 +77,7 @@ describe('Incentive Rules Versioning API (/api/v1/incentive-rules)', () => {
       effectiveFrom: new Date('2026-01-01'),
     });
 
-    const updateRes = await request(appInstance)
+    const updateRes = await req
       .patch(`/api/v1/incentive-rules/${draft.id}`)
       .send({
         targetMetRate: '0.1200',
@@ -90,7 +100,7 @@ describe('Incentive Rules Versioning API (/api/v1/incentive-rules)', () => {
       effectiveFrom: new Date('2026-01-01'),
     });
 
-    const res = await request(appInstance).post(`/api/v1/incentive-rules/${draft.id}/publish`);
+    const res = await req.post(`/api/v1/incentive-rules/${draft.id}/publish`);
 
     expect(res.status).toBe(200);
     expect(res.body.status).toBe('PUBLISHED');
@@ -109,7 +119,7 @@ describe('Incentive Rules Versioning API (/api/v1/incentive-rules)', () => {
     });
     await rulesRepo.publish(draft.id, []);
 
-    const res = await request(appInstance)
+    const res = await req
       .patch(`/api/v1/incentive-rules/${draft.id}`)
       .send({ targetMetRate: '0.2500' });
 
@@ -141,7 +151,7 @@ describe('Incentive Rules Versioning API (/api/v1/incentive-rules)', () => {
       effectiveFrom: new Date('2026-01-01'),
     });
 
-    const pubRes = await request(appInstance).post(`/api/v1/incentive-rules/${v2.id}/publish`);
+    const pubRes = await req.post(`/api/v1/incentive-rules/${v2.id}/publish`);
     expect(pubRes.status).toBe(200);
     expect(pubRes.body.status).toBe('PUBLISHED');
 
@@ -163,7 +173,7 @@ describe('Incentive Rules Versioning API (/api/v1/incentive-rules)', () => {
     });
     await rulesRepo.publish(rule.id, []);
 
-    const res = await request(appInstance)
+    const res = await req
       .get('/api/v1/incentive-rules/applicable')
       .query({ period: '2026-10' });
 
@@ -173,7 +183,7 @@ describe('Incentive Rules Versioning API (/api/v1/incentive-rules)', () => {
   });
 
   it('returns 404 POOL_BASIS_NOT_CONFIGURED when no published rule covers the period', async () => {
-    const res = await request(appInstance)
+    const res = await req
       .get('/api/v1/incentive-rules/applicable')
       .query({ period: '2025-01' });
 
@@ -184,7 +194,7 @@ describe('Incentive Rules Versioning API (/api/v1/incentive-rules)', () => {
   });
 
   it('rejects invalid configurations: effectiveTo < effectiveFrom or capAmount < floorAmount', async () => {
-    const invalidDateRes = await request(appInstance).post('/api/v1/incentive-rules').send({
+    const invalidDateRes = await req.post('/api/v1/incentive-rules').send({
       ruleName: 'INVALID_DATES',
       belowTargetRate: '0.0000',
       targetMetRate: '0.1000',
@@ -193,7 +203,7 @@ describe('Incentive Rules Versioning API (/api/v1/incentive-rules)', () => {
     });
     expect(invalidDateRes.status).toBe(400);
 
-    const invalidCapRes = await request(appInstance).post('/api/v1/incentive-rules').send({
+    const invalidCapRes = await req.post('/api/v1/incentive-rules').send({
       ruleName: 'INVALID_CAPS',
       belowTargetRate: '0.0000',
       targetMetRate: '0.1000',
@@ -204,3 +214,4 @@ describe('Incentive Rules Versioning API (/api/v1/incentive-rules)', () => {
     expect(invalidCapRes.status).toBe(400);
   });
 });
+

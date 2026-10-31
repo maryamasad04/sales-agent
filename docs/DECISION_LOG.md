@@ -133,3 +133,37 @@ Once the monthly team pool is approved, it must be distributed fairly among part
   - Confirmation of exact eligibility cutoff (e.g. active on at least one day with an attributed sale vs active on the final calendar day of the month).
 - **Zero-Sales Agents**:
   - Document 02 §6.1 confirms agents with zero attributed sales receive zero under the contribution method. Confirmation of whether any minimum guaranteed stipend or base allowance applies remains open.
+
+---
+
+## DEC-004: Phase 7.1 Security & Role-Based Authorization Enforcement
+
+### 1. Context & Business Rationale
+Phase 7 audit identified that prior to Phase 7.1, authentication middleware was only selectively applied, and role-based permissions were not enforced across business modules. Sensitive financial endpoints (such as rule publication, calculation approval, and payout recording) could be called without authentication or role validation.
+
+### 2. Approved Approach & Security Hardening
+- **Universal Route Protection**:
+  - Applied `requireAuth` (`createAuthMiddleware(authService)`) to all business API route groups under `/api/v1`: Agents, Teams, Targets, Products, Commission Matrix, Invoices, Sales Tracking, Reports, Manager Dashboard, Incentive Rules, Sales, Calculations, Payouts, and Audit Logs.
+  - Preserved public endpoints strictly required for health checks (`/health`, `/api/health`) and authentication (`POST /api/v1/auth/login`).
+- **Cryptographic & Database-Backed Session Derivation**:
+  - Authenticated identity and role are derived strictly from database-backed sessions (`auth_sessions` joined to `administrators`).
+  - Client-supplied roles or identity headers (`x-user-role`, `x-actor-id`, etc.) are explicitly rejected/ignored.
+  - Expired, revoked, or non-existent tokens are rejected with `401 UNAUTHENTICATED`.
+  - Deactivated administrator accounts are rejected with `403 FORBIDDEN`.
+- **Role Permission Matrix**:
+  - `VIEWER`: Granted read-only (`GET`) access across all modules; blocked with `403 FORBIDDEN` from all create, update, delete, publish, or approve actions.
+  - `PREPARER`: Permitted to draft operational records (invoices, sales, agents, products, teams, targets, draft rules, draft calculations); blocked with `403 FORBIDDEN` from publishing rules, approving calculations, recording payouts, and administrative lifecycle actions (deactivating agents/products, deleting matrix tiers).
+  - `APPROVER`: Permitted to perform sensitive governance and financial actions (publishing rules, approving/rejecting calculation snapshots, recording/reversing payouts); blocked with `403 FORBIDDEN` from drafting operational invoices (enforcing four-eyes principle / separation of duties).
+  - `ADMIN`: Possesses full administrative rights across all modules, including destructive or lifecycle actions (deactivating/activating agents and products, deleting matrix tiers).
+- **Frontend Authentication Flow**:
+  - Token stored in browser `sessionStorage` (cleared on tab close; avoids insecure permanent persistence).
+  - Safe relative origin check ensures credentials (`Authorization: Bearer <token>`) are never leaked to external origins.
+  - Automatic 401 handling clears invalid sessions and prompts the user to sign in; 403 handling renders distinct unauthorized feedback.
+
+### 3. Status
+**Completed and Verified with 44 Automated Security Tests and 15 Frontend Tests.**
+
+### 4. Authoritative Document & Compliance References
+- `SALES_AGENT_01_Product_Overview_and_Architecture_v2.docx`: §6 (Security, Session Management & Role Definitions).
+- `SALES_AGENT_03_Technical_Architecture_and_APIs_v2.docx`: §8 (Authentication, Authorization & Role Capabilities).
+

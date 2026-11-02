@@ -18,7 +18,9 @@
     "test": "npm run test:backend && npm run test:frontend",
     "prisma:generate": "npm run prisma:generate --workspace=backend",
     "prisma:validate": "npm run prisma:validate --workspace=backend",
-    "seed:admin": "npm run seed:admin --workspace=backend"
+    "seed:admin": "npm run seed:admin --workspace=backend",
+    "seed:demo": "npm run seed:demo --workspace=backend",
+    "cleanup:demo": "npm run cleanup:demo --workspace=backend"
   },
   "keywords": [
     "sales-agent",

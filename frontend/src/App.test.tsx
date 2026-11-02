@@ -1593,6 +1593,108 @@ describe('App Shell', () => {
       expect(screen.queryByText('Platform Overview')).not.toBeInTheDocument();
     });
   });
+
+  describe('Sales Team Master: Team Retrieval & Creation Workflow', () => {
+    beforeEach(() => {
+      sessionStorage.setItem('sa_session_token', 'test-session-jwt-123');
+      sessionStorage.setItem('sa_admin_user', JSON.stringify({
+        id: 'admin-uuid-001',
+        email: 'admin@salesagent.com',
+        role: 'ADMIN',
+      }));
+    });
+
+    it('renders created sales team retrieved from GET /api/v1/teams with team lead and member count', async () => {
+      const mockTeams = [
+        {
+          id: 'team-1',
+          name: 'Team Alpha',
+          description: 'North region sales agents',
+          status: 'ACTIVE',
+          teamLeadId: 'lead-1',
+          teamLead: {
+            id: 'lead-1',
+            agentCode: 'AGT-001',
+            firstName: 'Vikram',
+            lastName: 'Malhotra',
+            email: 'vikram@salesagent.com',
+          },
+          memberships: [],
+          _count: { memberships: 3 },
+          createdAt: '2026-10-31T12:00:00.000Z',
+        },
+      ];
+
+      vi.stubGlobal('fetch', vi.fn().mockImplementation((url: string) => {
+        if (url.includes('/api/v1/teams')) {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: () => Promise.resolve(mockTeams),
+          });
+        }
+        if (url.includes('/api/v1/agents')) {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: () => Promise.resolve({ items: [] }),
+          });
+        }
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () => Promise.resolve({}),
+        });
+      }));
+
+      render(<App />);
+
+      fireEvent.click(screen.getByRole('button', { name: /Sales Team Master/i }));
+
+      await waitFor(() => {
+        expect(screen.getByTestId('team-master-section')).toBeInTheDocument();
+        expect(screen.getByText('Team Alpha')).toBeInTheDocument();
+        expect(screen.getByText('North region sales agents')).toBeInTheDocument();
+        expect(screen.getByText('Vikram Malhotra')).toBeInTheDocument();
+        expect(screen.getByText('AGT-001')).toBeInTheDocument();
+        expect(screen.getByText('3 Agents')).toBeInTheDocument();
+        expect(screen.getByText('ACTIVE')).toBeInTheDocument();
+      });
+    });
+
+    it('displays "No sales teams found." when teams list is empty', async () => {
+      vi.stubGlobal('fetch', vi.fn().mockImplementation((url: string) => {
+        if (url.includes('/api/v1/teams')) {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: () => Promise.resolve([]),
+          });
+        }
+        if (url.includes('/api/v1/agents')) {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: () => Promise.resolve({ items: [] }),
+          });
+        }
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () => Promise.resolve({}),
+        });
+      }));
+
+      render(<App />);
+
+      fireEvent.click(screen.getByRole('button', { name: /Sales Team Master/i }));
+
+      await waitFor(() => {
+        expect(screen.getByTestId('team-master-section')).toBeInTheDocument();
+        expect(screen.getByText('No sales teams found.')).toBeInTheDocument();
+      });
+    });
+  });
 });
 
 

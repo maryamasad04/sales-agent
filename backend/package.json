@@ -12,7 +12,9 @@
     "test:watch": "vitest",
     "prisma:generate": "prisma generate",
     "prisma:validate": "prisma validate",
-    "seed:admin": "tsx src/scripts/seed-admin.ts"
+    "seed:admin": "tsx src/scripts/seed-admin.ts",
+    "seed:demo": "tsx src/scripts/seed-demo-data.ts",
+    "cleanup:demo": "tsx src/scripts/cleanup-demo-data.ts"
   },
   "dependencies": {
     "@prisma/client": "^5.22.0",

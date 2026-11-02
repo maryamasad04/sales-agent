@@ -51,11 +51,13 @@ export const TeamMaster: React.FC<TeamMasterProps> = ({ apiFetch }) => {
       if (!teamsRes.ok) {
         throw new Error(teamsData.error?.message || teamsData.message || 'Failed to fetch sales teams');
       }
-      setTeams(teamsData.items || []);
+      const items: TeamItem[] = Array.isArray(teamsData) ? teamsData : (teamsData.items || []);
+      setTeams(items);
 
       const agentsData = await agentsRes.json();
-      if (agentsRes.ok && agentsData.items) {
-        setAgents(agentsData.items);
+      if (agentsRes.ok) {
+        const agentItems = Array.isArray(agentsData) ? agentsData : (agentsData.items || []);
+        setAgents(agentItems);
       }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Error loading teams');
@@ -95,7 +97,7 @@ export const TeamMaster: React.FC<TeamMasterProps> = ({ apiFetch }) => {
       setDescription('');
       setTeamLeadId('');
       setShowCreateModal(false);
-      fetchTeams();
+      await fetchTeams();
     } catch (err: unknown) {
       setCreateError(err instanceof Error ? err.message : 'Failed to create sales team');
     } finally {
@@ -186,7 +188,13 @@ export const TeamMaster: React.FC<TeamMasterProps> = ({ apiFetch }) => {
               ) : (
                 <tr>
                   <td colSpan={5} className="empty-table-cell">
-                    {loading ? 'Loading sales teams...' : 'No sales teams found.'}
+                    {loading ? (
+                      'Loading sales teams...'
+                    ) : error ? (
+                      <span style={{ color: '#dc2626' }}>⚠️ {error}</span>
+                    ) : (
+                      'No sales teams found.'
+                    )}
                   </td>
                 </tr>
               )}

@@ -32,6 +32,37 @@ export interface ITeamRepository {
   listTeamMembers(teamId: string): Promise<SalesTeamMembership[]>;
 }
 
+const TEAM_INCLUDE_RELATIONS = {
+  teamLead: {
+    select: {
+      id: true,
+      agentCode: true,
+      firstName: true,
+      lastName: true,
+      email: true,
+    },
+  },
+  memberships: {
+    where: {
+      OR: [
+        { endDate: null },
+        { endDate: { gte: new Date() } },
+      ],
+    },
+    select: {
+      id: true,
+      agentId: true,
+      startDate: true,
+      endDate: true,
+    },
+  },
+  _count: {
+    select: {
+      memberships: true,
+    },
+  },
+};
+
 export class PrismaTeamRepository implements ITeamRepository {
   async createTeam(data: CreateTeamDto): Promise<SalesTeam> {
     return prisma.salesTeam.create({
@@ -41,11 +72,15 @@ export class PrismaTeamRepository implements ITeamRepository {
         teamLeadId: data.teamLeadId || null,
         status: TeamStatus.ACTIVE,
       },
-    });
+      include: TEAM_INCLUDE_RELATIONS,
+    }) as unknown as SalesTeam;
   }
 
   async findTeamById(id: string): Promise<SalesTeam | null> {
-    return prisma.salesTeam.findUnique({ where: { id } });
+    return prisma.salesTeam.findUnique({
+      where: { id },
+      include: TEAM_INCLUDE_RELATIONS,
+    }) as unknown as SalesTeam | null;
   }
 
   async findTeamByName(name: string): Promise<SalesTeam | null> {
@@ -61,13 +96,15 @@ export class PrismaTeamRepository implements ITeamRepository {
         ...(data.teamLeadId !== undefined ? { teamLeadId: data.teamLeadId } : {}),
         ...(data.status !== undefined ? { status: data.status } : {}),
       },
-    });
+      include: TEAM_INCLUDE_RELATIONS,
+    }) as unknown as SalesTeam;
   }
 
   async listTeams(): Promise<SalesTeam[]> {
     return prisma.salesTeam.findMany({
       orderBy: { name: 'asc' },
-    });
+      include: TEAM_INCLUDE_RELATIONS,
+    }) as unknown as SalesTeam[];
   }
 
   async assignMember(teamId: string, data: AssignMemberDto): Promise<SalesTeamMembership> {
@@ -147,7 +184,18 @@ export class InMemoryTeamRepository implements ITeamRepository {
   }
 
   async findTeamById(id: string): Promise<SalesTeam | null> {
-    return this.teams.get(id) || null;
+    const team = this.teams.get(id);
+    if (!team) return null;
+    const activeMemberships = Array.from(this.memberships.values()).filter(
+      (m) => m.teamId === team.id && (!m.endDate || m.endDate >= new Date())
+    );
+    return {
+      ...team,
+      memberships: activeMemberships,
+      _count: {
+        memberships: activeMemberships.length,
+      },
+    } as unknown as SalesTeam;
   }
 
   async findTeamByName(name: string): Promise<SalesTeam | null> {
@@ -173,7 +221,19 @@ export class InMemoryTeamRepository implements ITeamRepository {
   }
 
   async listTeams(): Promise<SalesTeam[]> {
-    return Array.from(this.teams.values()).sort((a, b) => a.name.localeCompare(b.name));
+    const list = Array.from(this.teams.values()).sort((a, b) => a.name.localeCompare(b.name));
+    return list.map((t) => {
+      const activeMemberships = Array.from(this.memberships.values()).filter(
+        (m) => m.teamId === t.id && (!m.endDate || m.endDate >= new Date())
+      );
+      return {
+        ...t,
+        memberships: activeMemberships,
+        _count: {
+          memberships: activeMemberships.length,
+        },
+      };
+    }) as unknown as SalesTeam[];
   }
 
   async assignMember(teamId: string, data: AssignMemberDto): Promise<SalesTeamMembership> {

@@ -443,6 +443,51 @@ describe('Teams API (/api/v1/teams)', () => {
       expect(patchRes2.status).toBe(200);
       expect(patchRes2.body.teamLeadId).toBeNull();
     });
+
+    it('enriches team lead details and memberships in create, get, and list endpoints', async () => {
+      const lead = await agentRepo.create({
+        agentCode: 'LEAD-RETRIEVE',
+        firstName: 'Elena',
+        lastName: 'Rostova',
+        email: 'elena.rostova@example.com',
+        referralCode: 'REF-ELENA',
+      });
+
+      const createRes = await req.post('/api/v1/teams').send({
+        name: 'Enriched Retrieval Team',
+        description: 'Testing team lead details enrichment',
+        teamLeadId: lead.id,
+      });
+
+      expect(createRes.status).toBe(201);
+      expect(createRes.body.teamLead).toBeDefined();
+      expect(createRes.body.teamLead).toMatchObject({
+        id: lead.id,
+        agentCode: 'LEAD-RETRIEVE',
+        firstName: 'Elena',
+        lastName: 'Rostova',
+        email: 'elena.rostova@example.com',
+      });
+
+      const getRes = await req.get(`/api/v1/teams/${createRes.body.id}`);
+      expect(getRes.status).toBe(200);
+      expect(getRes.body.teamLead).toMatchObject({
+        agentCode: 'LEAD-RETRIEVE',
+        firstName: 'Elena',
+      });
+
+      const listRes = await req.get('/api/v1/teams');
+      expect(listRes.status).toBe(200);
+      expect(Array.isArray(listRes.body)).toBe(true);
+      const found = listRes.body.find((t: any) => t.id === createRes.body.id);
+      expect(found).toBeDefined();
+      expect(found.name).toBe('Enriched Retrieval Team');
+      expect(found.teamLead).toMatchObject({
+        agentCode: 'LEAD-RETRIEVE',
+        firstName: 'Elena',
+      });
+      expect(found._count).toBeDefined();
+    });
   });
 });
 

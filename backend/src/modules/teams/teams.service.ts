@@ -26,6 +26,26 @@ export class TeamsService {
     }
   }
 
+  private async enrichTeamLead(team: SalesTeam): Promise<SalesTeam> {
+    if (!this.agentRepo || !team.teamLeadId || (team as any).teamLead) {
+      return team;
+    }
+    const agent = await this.agentRepo.findById(team.teamLeadId);
+    if (!agent) {
+      return team;
+    }
+    return {
+      ...team,
+      teamLead: {
+        id: agent.id,
+        agentCode: agent.agentCode,
+        firstName: agent.firstName,
+        lastName: agent.lastName,
+        email: agent.email,
+      },
+    } as unknown as SalesTeam;
+  }
+
   async createTeam(dto: CreateTeamDto): Promise<SalesTeam> {
     const existing = await this.teamRepo.findTeamByName(dto.name);
     if (existing) {
@@ -34,7 +54,8 @@ export class TeamsService {
     if (dto.teamLeadId) {
       await this.validateTeamLead(dto.teamLeadId);
     }
-    return this.teamRepo.createTeam(dto);
+    const created = await this.teamRepo.createTeam(dto);
+    return this.enrichTeamLead(created);
   }
 
   async getTeamById(id: string): Promise<SalesTeam> {
@@ -42,7 +63,7 @@ export class TeamsService {
     if (!team) {
       throw ApiError.notFound(`Sales team with ID '${id}' was not found.`);
     }
-    return team;
+    return this.enrichTeamLead(team);
   }
 
   async updateTeam(id: string, dto: UpdateTeamDto): Promise<SalesTeam> {
@@ -56,11 +77,13 @@ export class TeamsService {
     if (dto.teamLeadId) {
       await this.validateTeamLead(dto.teamLeadId);
     }
-    return this.teamRepo.updateTeam(id, dto);
+    const updated = await this.teamRepo.updateTeam(id, dto);
+    return this.enrichTeamLead(updated);
   }
 
   async listTeams(): Promise<SalesTeam[]> {
-    return this.teamRepo.listTeams();
+    const teams = await this.teamRepo.listTeams();
+    return Promise.all(teams.map((t) => this.enrichTeamLead(t)));
   }
 
   async assignMember(teamId: string, dto: AssignMemberDto): Promise<SalesTeamMembership> {
